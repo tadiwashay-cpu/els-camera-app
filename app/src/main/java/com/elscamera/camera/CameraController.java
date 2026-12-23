@@ -25,6 +25,7 @@ import android.view.Surface;
 
 import com.elscamera.app.ElsDiagnostics;
 import com.elscamera.engine.ElsFrameMeter;
+import com.elscamera.engine.ElsMotionRecorder;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -46,23 +47,26 @@ public class CameraController {
         final CameraInfo camera;
         final boolean video, raw;
         final Dim preview;
+        /** The size of motion photos' videos, or null for normal photos. */
+        final Dim motion;
         final int fps;
 
-        public Setup(CameraInfo camera, boolean video, Dim preview, boolean raw, int fps) {
+        public Setup(CameraInfo camera, boolean video, Dim preview, boolean raw, Dim motion, int fps) {
             this.camera = camera;
             this.video = video;
             this.preview = preview;
             this.raw = raw && camera.raw && !video;
+            this.motion = video || this.raw ? null : motion; // not with raw: too many pictures at once
             this.fps = fps;
         }
 
         boolean same(Setup s) {
-            return s != null && s.camera == camera && s.video == video && s.raw == raw && s.fps == fps && preview.equals(s.preview);
+            return s != null && s.camera == camera && s.video == video && s.raw == raw && s.fps == fps && java.util.Objects.equals(motion, s.motion) && preview.equals(s.preview);
         }
 
         @Override
         public String toString() {
-            return "camera " + camera.id + (video ? ", video" : ", photo") + ", preview " + preview + (raw ? ", raw" : "");
+            return "camera " + camera.id + (video ? ", video" : ", photo") + ", preview " + preview + (raw ? ", raw" : "") + (motion != null ? ", motion " + motion : "");
         }
     }
 
@@ -77,6 +81,9 @@ public class CameraController {
 
         /** RAW can't be used with this camera after all. */
         void rawFailed();
+
+        /** Nor motion photos. */
+        void motionFailed();
 
         /** Filming didn't start. @param refused The camera refused this size; the preview goes on. */
         void videoFailed(boolean refused);
@@ -164,6 +171,7 @@ public class CameraController {
         boolean triggered, measured, jpeg, shooting;
         Image rawImage;
         TotalCaptureResult result;
+        ElsMotionRecorder.Clip clip;
 
         Shot(CameraInfo camera, String name, int turn, boolean raw, ShutterSteps steps) {
             this.camera = camera;
@@ -196,7 +204,9 @@ public class CameraController {
     private Reader jpegReader, rawReader;
     private final ArrayList<Reader> oldReaders = new ArrayList<>();
     private int smaller; // how often the photo size had to be made smaller
-    private boolean rawBroken;
+    private boolean rawBroken, motionBroken;
+    private ElsMotionRecorder motion;
+    private final ArrayList<ElsMotionRecorder> oldMotions = new ArrayList<>();
     private Surface videoTarget;
     private Runnable videoReleased;
     private Shot shot;
@@ -248,7 +258,7 @@ public class CameraController {
             lastCamera = setup.camera;
             zoom = newZoom = 1.0f;
             smaller = 0;
-            rawBroken = false;
+            rawBroken = motionBroken = false;
         }
         wanted = setup;
         previewSurface = surface;
@@ -335,6 +345,16 @@ public class CameraController {
             plainPicture = on;
             repeat();
         });
+    }
+
+    private volatile Object[] light;
+
+    /** For the log: how the camera exposes now, so a dark video can be explained. Any thread. */
+    public String getLight() {
+        Object[] l = light;
+        if( l == null )
+            return "?";
+        return (l[0] != null ? (Long)l[0] / 1000 + " us" : "?") + " iso " + l[1] + " boost " + l[2] + " state " + l[3] + " ev " + l[4];
     }
 
     /** How long the sensor takes from the first to the last row, or 0. Any thread. */
@@ -639,12 +659,18 @@ public class CameraController {
         if( rawReader != null )
             oldReaders.add(rawReader);
         jpegReader = rawReader = null;
+        if( motion != null )
+            oldMotions.add(motion);
+        motion = null;
     }
 
     private void closeOldReaders() {
         for(Reader r : oldReaders)
             r.close();
         oldReaders.clear();
+        for(ElsMotionRecorder m : oldMotions)
+            m.release();
+        oldMotions.clear();
     }
 
     /** The photo size: the largest, or smaller ones if the phone refused that. */
@@ -690,6 +716,16 @@ public class CameraController {
                     rawReader.reader.setOnImageAvailableListener(this::onRaw, handler);
                     targets.add(rawReader.reader.getSurface());
                 }
+                if( setup.motion != null && !motionBroken ) {
+                    try {
+                        motion = new ElsMotionRecorder(setup.motion.width, setup.motion.height);
+                        targets.add(motion.getSurface());
+                    }
+                    catch(java.io.IOException | RuntimeException e) {
+                        ElsDiagnostics.error("motion photos: no video encoder, normal photos instead", e);
+                        motionBroken = true;
+                    }
+                }
             }
             final String what = setup + (film ? ", filming" : "") + (jpegReader != null ? ", photos " + jpegReader.size : "");
             d.createCaptureSession(targets, new CameraCaptureSession.StateCallback() {
@@ -732,6 +768,11 @@ public class CameraController {
         if( film ) {
             videoTarget = null;
             main.post(() -> listener.videoFailed(true));
+            startSession();
+        }
+        else if( motion != null ) {
+            motionBroken = true;
+            main.post(listener::motionFailed);
             startSession();
         }
         else if( rawReader != null ) {
@@ -795,6 +836,8 @@ public class CameraController {
         b.addTarget(previewSurface);
         if( videoTarget != null )
             b.addTarget(videoTarget);
+        if( motion != null )
+            b.addTarget(motion.getSurface());
         return b;
     }
 
@@ -862,6 +905,9 @@ public class CameraController {
             Long time = result.get(CaptureResult.SENSOR_TIMESTAMP);
             if( time != null )
                 meter.onFrame(time, -1);
+            if( result.getFrameNumber() % 10 == 0 || light == null )
+                light = new Object[]{result.get(CaptureResult.SENSOR_EXPOSURE_TIME), result.get(CaptureResult.SENSOR_SENSITIVITY),
+                        result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST), aeState, exposure};
             Long readout = result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW);
             readoutNs = readout != null ? readout : 0;
             if( !ready ) {
@@ -942,6 +988,8 @@ public class CameraController {
             session.capture(b.build(), new CameraCaptureSession.CaptureCallback() {
                 @Override
                 public void onCaptureStarted(CameraCaptureSession s, CaptureRequest request, long timestamp, long frame) {
+                    if( shot == mine && motion != null )
+                        mine.clip = motion.startClip(mine.turn);
                     main.post(listener::photoExposed);
                 }
 
@@ -985,7 +1033,7 @@ public class CameraController {
         if( shot == null || jpegReader == null || r != jpegReader.reader ) {
             ElsDiagnostics.event("a photo came too late");
             if( data != null ) // still a photo the user wanted
-                PhotoSaver.jpeg(app, "IMG_late_" + System.currentTimeMillis(), data, listener::photoSaved);
+                PhotoSaver.jpeg(app, "IMG_late_" + System.currentTimeMillis(), data, null, listener::photoSaved);
             return;
         }
         if( data == null || data.length == 0 ) {
@@ -993,7 +1041,7 @@ public class CameraController {
             return;
         }
         shot.jpeg = true;
-        PhotoSaver.jpeg(app, shot.name, data, listener::photoSaved);
+        PhotoSaver.jpeg(app, shot.name, data, shot.clip, listener::photoSaved);
         checkPhoto();
     }
 

@@ -204,6 +204,38 @@ public class ElsStabilizationTest {
         return new double[]{sum / n, max};
     }
 
+    /** A dim room: little contrast, and noise. Filmed on a Redmi 12C at a mean grey level of about
+     *  25, where the tracking was mostly lost. */
+    @Test
+    public void testEstimatorInTheDark() {
+        Random random = new Random(7), noise = new Random(8);
+        int w = 640, h = 360;
+        Scene scene = new Scene(1);
+        ElsMotionEstimator estimator = new ElsMotionEstimator(w, h, FOCAL_NORM);
+        double[] q = ElsMath.identity(), before = q;
+        int lost = 0, n = 0;
+        double sum = 0.0;
+        long points = 0;
+        for(int k = 0; k < 30; k++) {
+            double[] img = scene.render(q, w, h, FOCAL_NORM, noise, -1.0);
+            for(int i = 0; i < img.length; i++)
+                img[i] = 12.0 + 0.1 * img[i] + 0.8 * noise.nextGaussian();
+            ElsMotionEstimator.Result result = estimator.estimate(toBytes(img));
+            points += result.pointsNs;
+            if( k > 0 && result.status == ElsMotionEstimator.STATUS_LOST )
+                lost++;
+            else if( k > 0 ) {
+                sum += angleBetween(result.rotation, trueMotion(before, q)) / DEG;
+                n++;
+            }
+            before = q;
+            q = ElsMath.normalize(ElsMath.mul(q, ElsMath.fromRotationVector(random.nextGaussian() * 0.4 * DEG, random.nextGaussian() * 0.4 * DEG, random.nextGaussian() * 0.2 * DEG)));
+        }
+        System.out.println("dark: lost " + lost + " of 29, mean error " + sum / Math.max(1, n) + " deg, new points " + points / 30.0e6 + " ms a frame");
+        assertTrue("lost " + lost, lost <= 1);
+        assertTrue("mean error " + sum / n, sum / n < 0.05);
+    }
+
     @Test
     public void testEstimatorHandShake() {
         // random hand shake in yaw, pitch and roll

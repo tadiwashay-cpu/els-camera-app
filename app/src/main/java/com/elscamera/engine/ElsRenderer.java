@@ -1051,7 +1051,7 @@ public class ElsRenderer implements SurfaceTexture.OnFrameAvailableListener {
         double dt = (now - diagLastNs) / 1.0e9;
         if( dt < 1.0 )
             return;
-        float camera_fps = (float)((cameraFrames - diagLastCamera) / dt);
+        float camera_fps = Math.max((float)((cameraFrames - diagLastCamera) / dt), realCameraFps);
         diagLastNs = now;
         diagLastCamera = cameraFrames;
         float fps = meter.getFps();
@@ -1291,6 +1291,14 @@ public class ElsRenderer implements SurfaceTexture.OnFrameAvailableListener {
         this.highlightRollOff = highlights;
         this.localToneOn = local;
         this.skinSky = skin_sky;
+    }
+
+    private volatile float realCameraFps = 0.0f;
+
+    /** The rate the camera itself reports. The frames that arrive here can't tell a slow camera
+     *  from slow ELS: with nowhere to put its frames the camera skips some. Any thread. */
+    public void setCameraFps(float fps) {
+        realCameraFps = fps;
     }
 
     /** Android's thermal status (PowerManager.THERMAL_STATUS_*), so the work can be cut back

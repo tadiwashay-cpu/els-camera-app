@@ -36,6 +36,8 @@ none of Open Camera's code.
 - `com.elscamera.app`: the screen (`MainActivity`, `CameraLayout`, `PreviewOverlay`),
   `SettingsActivity`, finishing after filming (`ElsFinishService`, `ElsFinisher`), motion
   photos, the log (`ElsDiagnostics`), the phone check's dialog.
+- Looks only the finishing can make (Signature colour, blend, 60 fps, 0.995x) make Auto finish
+  after filming: `ElsPhoneCheck.looksOn()`. Motion photos and RAW exclude each other.
 - `design/mockups`: the approved screens (build 3). `design/logo`: the logo.
 - Java 17, no libraries so far. Tests: `./gradlew testDebugUnitTest`.
 - Without an Android SDK: compile with `javac` against Robolectric's android-all jar (Maven
@@ -94,15 +96,22 @@ Redmi 12C (MediaTek, 2.9 GB, Android 14), the weakest target:
 - No performance hints, no sustained performance mode.
 - Camera frames can carry a 90 degree turn in the SurfaceTexture matrix: respect it.
 - Bitmaps shown in views must be copies if their source can be recycled.
+- Build 2's log (Dec 2026): live 1920x1440 a steady 29.6 fps; live 2560x1440 far too slow (13-25
+  fps). 2560x1440 filmed plain and finished: 15 s of video took 79 s. Android closed ELS twice
+  in the background for lack of memory.
+- Open: one live video was about four stops darker than one finished afterwards, same scene. Our
+  shaders don't darken (checked in WebGL), so the camera's frames were dark, or the light was
+  off. The log's `light:` values (exposure, iso, boost) in both ways will tell.
+- Videos shared through a chat come in at 720p: judge quality from the original files.
 The owner now only has the Redmi 12C and a tablet to test on. Wanted later: OPPO, Tecno, Huawei
 (no Google Play: AppGallery), Samsung.
 
 ## Not proven on a phone yet (Dec 2026)
 Build 1 ran on the Redmi 12C without errors. Its log doesn't show: flash, touch to focus, the
 front camera, long videos, a video cut off and recovered, leaving the app while filming.
-All of build 2: live ELS and finishing in the new app, sharpening in the finishing pass.
-Carrying on after being closed, 60 fps, 0.995x, motion blend, Signature colour, motion photos
-in Xiaomi's gallery, the phone check and its limits (24 ms analysis, 14 ms graphics).
+From build 2: sharpening. All of build 3: motion photos (also in Xiaomi's gallery), 60 fps, 0.995x,
+motion blend, Signature colour, accent colour, the finishing panel, "Only while charging", the
+faster corner search in the dark. Carrying on after being closed. The tablet.
 
 ## Ideas for later
 GPU tracking while filming; a "gimbal" path (still, even pans, level horizon, bigger crop,

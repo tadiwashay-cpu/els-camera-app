@@ -38,6 +38,29 @@
     <string name="cam_horizon_heading">Level</string>
     <string name="cam_horizon">Keep the horizon level</string>
     <string name="cam_horizon_desc">Up to a few degrees, while filming.</string>
+    <string name="cam_gold">Gold</string>
+    <string name="cam_white">White</string>
+    <string name="cam_blue">Blue</string>
+    <string name="cam_green">Green</string>
+    <string name="cam_orange">Orange</string>
+    <string name="cam_pink">Pink</string>
+    <string name="cam_accent">Accent colour</string>
+    <string name="cam_motion_failed">Motion photos don\'t work with this camera. Normal photos are taken.</string>
+    <string name="cam_live_slow">This size was too slow for live ELS on this phone before. Try 1440 4:3, or After in the settings.</string>
+    <string name="cam_sharp_least">None</string>
+    <string name="cam_sharp_most">Phone max</string>
+    <string name="cam_finishing">Videos finished after filming</string>
+    <string name="cam_looks">Made after filming</string>
+    <string name="cam_looks_desc">With Auto, turning on any of the next four makes ELS finish every video after filming. With Live they do nothing.</string>
+    <string name="cam_charging">Only while charging</string>
+    <string name="cam_charging_desc">Videos wait until the phone is charging and ELS is opened.</string>
+    <string name="cam_background">Keep running in background</string>
+    <string name="cam_background_desc">Set the battery saver to \"No restrictions\", or the phone may stop ELS while it finishes a video.</string>
+    <string name="cam_set_up">Set up</string>
+    <plurals name="cam_finishing_about">
+        <item quantity="one">%d video. Keep ELS open. You can go on filming: it waits, then carries on. The finished video replaces the original.</item>
+        <item quantity="other">%d videos. Keep ELS open. You can go on filming: they wait, then carry on. Finished videos replace the originals.</item>
+    </plurals>
     <string name="cam_zoom">Zoom %1$s</string>
     <string name="cam_zero" translatable="false">00:00</string>
     <string name="cam_locked">LOCKED</string>

@@ -184,7 +184,26 @@ public class ElsFinishService extends Service {
         return running;
     }
 
+    /** Only finish videos while the phone is charging. */
+    public static final String PREF_CHARGING = "preference_els_finish_charging";
+
+    private static boolean mayRun(Context context) {
+        if( !PreferenceManager.getDefaultSharedPreferences(context).getBoolean(PREF_CHARGING, false) || !replacing(context).isEmpty() )
+            return true;
+        android.os.BatteryManager battery = (android.os.BatteryManager)context.getSystemService(Context.BATTERY_SERVICE);
+        return battery == null || battery.isCharging();
+    }
+
+    /** Videos waiting to be finished, the one being worked on included. */
+    public static int getWaiting(Context context) {
+        return queueSize(context);
+    }
+
     private static void start(Context context) {
+        if( !mayRun(context) ) {
+            ElsDiagnostics.event("finish-after: waits until the phone is charging");
+            return;
+        }
         try {
             Intent intent = new Intent(context, ElsFinishService.class);
             if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.O )

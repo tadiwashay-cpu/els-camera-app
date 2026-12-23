@@ -69,7 +69,6 @@ import java.util.Locale;
  *  The camera is started by apply(): it works out what is wanted, gives the preview's surface
  *  that size, and openIfReady() hands both to the controller once the surface has it. */
 public class MainActivity extends Activity implements CameraController.Listener, VideoRecorder.Listener {
-    static final int GOLD = 0xffe6b84c;
     private static final int FPS = 30;
 
     /** Doesn't change while the app runs. */
@@ -98,6 +97,10 @@ public class MainActivity extends Activity implements CameraController.Listener,
     private LinearLayout zoomRow;
     private ShutterView shutter;
 
+    private int accent;
+    private GalleryFrame galleryFrame;
+    private ImageView motionButton;
+    private TextView finishPercent, finishAbout;
     private boolean resumed, loading, asked, ready, destroyed;
     private Dim surfaceSize; // the surface's size, or null while there is none
     private CameraController.Setup setup;
@@ -119,6 +122,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = Prefs.of(this);
+        accent = Prefs.accent(this);
         video = prefs.getBoolean(Prefs.VIDEO_MODE, true);
         front = prefs.getBoolean(Prefs.FRONT, false);
         flashMode = prefs.getInt(Prefs.FLASH, CameraController.FLASH_OFF);
@@ -148,6 +152,10 @@ public class MainActivity extends Activity implements CameraController.Listener,
     @Override
     protected void onResume() {
         super.onResume();
+        if( accent != Prefs.accent(this) ) {
+            recreate(); // all in the new colour
+            return;
+        }
         resumed = true;
         ElsDiagnostics.event("camera screen on");
         if( turning.canDetectOrientation() )
@@ -271,6 +279,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
             showNewest(newest != null ? Uri.parse(newest[0]) : null, newest != null ? newest[1] : null);
         });
         ElsFinishService.resumePending(this);
+        ElsMotionPhoto.recover(this);
         if( cameras != null )
             apply();
         else
@@ -368,7 +377,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         double ratio = video && videoSize != null ? videoSize.ratio() : Sizes.photo(camera.photoSizes()).ratio();
         int shortSide = Math.min(getResources().getDisplayMetrics().widthPixels, getResources().getDisplayMetrics().heightPixels);
         Dim size = Sizes.preview(camera.previewSizes(), ratio, shortSide);
-        setup = new CameraController.Setup(camera, video, size, prefs.getBoolean(Prefs.RAW, false), FPS);
+        setup = new CameraController.Setup(camera, video, size, prefs.getBoolean(Prefs.RAW, false), motionSize(ratio), FPS);
         controller.setFlash(flashMode);
         controller.setTorch(torch && video);
         controller.setPlainPicture(sharpness() < ElsRenderer.SHARPNESS_MAX);
@@ -383,6 +392,29 @@ public class MainActivity extends Activity implements CameraController.Listener,
         preview.getHolder().setFixedSize(size.width, size.height);
         openIfReady();
         show();
+    }
+
+    /** The size of motion photos' videos, or null if they are off. */
+    private Dim motionSize(double ratio) {
+        if( !prefs.getBoolean(Prefs.MOTION, false) )
+            return null;
+        return Sizes.preview(camera.previewSizes(), ratio, ElsPhoneCheck.isWeak(this) ? 720 : 1080);
+    }
+
+    private void switchMotion() {
+        if( busy() || camera == null )
+            return;
+        boolean on = !motionOn();
+        SharedPreferences.Editor e = prefs.edit().putBoolean(Prefs.MOTION, on);
+        if( on )
+            e.putBoolean(Prefs.RAW, false); // one or the other
+        e.apply();
+        ElsDiagnostics.event("motion photos " + (on ? "on" : "off"));
+        apply();
+    }
+
+    private boolean motionOn() {
+        return prefs.getBoolean(Prefs.MOTION, false) && !(camera != null && camera.raw && prefs.getBoolean(Prefs.RAW, false));
     }
 
     private void shapePreview() {
@@ -457,6 +489,11 @@ public class MainActivity extends Activity implements CameraController.Listener,
     @Override
     public void rawFailed() {
         say(getString(R.string.cam_raw_failed));
+    }
+
+    @Override
+    public void motionFailed() {
+        say(getString(R.string.cam_motion_failed));
     }
 
     @Override
@@ -543,6 +580,8 @@ public class MainActivity extends Activity implements CameraController.Listener,
         recorder.setCamera(controller);
         recorder.start();
         overlay.setKeep(true);
+        if( plan.way == Plan.Way.LIVE && videoSize.pixels() >= prefs.getLong(ElsPhoneCheck.PREF_LIVE_SLOW_PIXELS, Long.MAX_VALUE) )
+            say(getString(R.string.cam_live_slow));
         show();
     }
 
@@ -643,14 +682,19 @@ public class MainActivity extends Activity implements CameraController.Listener,
             boolean now = percent >= 0 && recorder == null;
             finishPanel.setVisibility(now ? View.VISIBLE : View.GONE);
             if( now ) {
-                String text = getString(R.string.els_finish_keep_open, percent);
-                if( !text.contentEquals(finishText.getText()) )
-                    finishText.setText(text);
+                String text = percent + "%";
+                if( !text.contentEquals(finishPercent.getText()) )
+                    finishPercent.setText(text);
+                int waiting = Math.max(1, ElsFinishService.getWaiting(MainActivity.this));
+                String about = getResources().getQuantityString(R.plurals.cam_finishing_about, waiting, waiting);
+                if( !about.contentEquals(finishAbout.getText()) )
+                    finishAbout.setText(about);
                 finishBar.setProgress(percent);
             }
             else if( was && percent < 0 && newestUri != null ) {
                 newFile(Uri.parse(newestUri), newestType); // it looks a little different now
             }
+            galleryFrame.setPercent(percent);
             was = percent >= 0;
             if( resumed )
                 handler.postDelayed(this, 1000);
@@ -796,6 +840,8 @@ public class MainActivity extends Activity implements CameraController.Listener,
             return;
         boolean on = !prefs.getBoolean(Prefs.RAW, false);
         prefs.edit().putBoolean(Prefs.RAW, on).apply();
+        if( on && prefs.getBoolean(Prefs.MOTION, false) )
+            prefs.edit().putBoolean(Prefs.MOTION, false).apply(); // one or the other
         ElsDiagnostics.event("raw " + (on ? "on" : "off"));
         apply();
     }
@@ -826,6 +872,10 @@ public class MainActivity extends Activity implements CameraController.Listener,
     private void openGallery() {
         if( recorder != null || newestUri == null )
             return;
+        if( ElsMotionPhoto.whenShown(Uri.parse(newestUri), this::openGallery) ) {
+            say(getString(R.string.els_motion_wait));
+            return;
+        }
         Intent i = new Intent(Intent.ACTION_VIEW);
         i.setDataAndType(Uri.parse(newestUri), newestType);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -836,6 +886,20 @@ public class MainActivity extends Activity implements CameraController.Listener,
             ElsDiagnostics.error("opening the gallery", e);
             say(getString(R.string.cam_no_gallery));
         }
+    }
+
+    /** Plays the last motion photo here: not every gallery can. */
+    private boolean playMotion() {
+        String[] last = ElsMotionPhoto.getLast(this);
+        if( recorder != null || last == null || !last[0].equals(newestUri) )
+            return false;
+        try {
+            new ElsMotionPlayer(this, Uri.parse(last[0]), Long.parseLong(last[1])).show();
+        }
+        catch(NumberFormatException e) {
+            return false;
+        }
+        return true;
     }
 
     @Override
@@ -935,7 +999,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         preview.getHolder().addCallback(surfaces);
         cover = new View(this);
         cover.setBackgroundColor(Color.BLACK);
-        overlay = new PreviewOverlay(this, GOLD, touches);
+        overlay = new PreviewOverlay(this, accent, touches);
         message = text(14, 0xffd1d1d6, false);
         message.setPadding(px(24), px(12), px(24), px(12));
         message.setVisibility(View.GONE);
@@ -952,7 +1016,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         raw.setBackground(shape(0x26ffffff, px(22)));
         raw.setOnClickListener(v -> switchRaw());
         more = icon(R.drawable.ic_more, R.string.cam_settings, 0x26ffffff, this::openSettings);
-        els = text(13, GOLD, true);
+        els = text(13, accent, true);
         els.setBackground(shape(0x26ffffff, px(18)));
         els.setPadding(px(16), 0, px(16), 0);
         els.setMinHeight(px(36));
@@ -960,7 +1024,11 @@ public class MainActivity extends Activity implements CameraController.Listener,
         sharp = icon(R.drawable.ic_sharpness, R.string.cam_sharpness, 0x26ffffff, this::switchSharpness);
         LinearLayout right = new LinearLayout(this);
         right.addView(sharp, new LinearLayout.LayoutParams(px(44), px(44)));
-        right.addView(raw, new LinearLayout.LayoutParams(px(52), px(44)));
+        motionButton = icon(R.drawable.ic_motion, R.string.els_ui_motion_photo, 0x26ffffff, this::switchMotion);
+        right.addView(motionButton, new LinearLayout.LayoutParams(px(44), px(44)));
+        LinearLayout.LayoutParams beside = new LinearLayout.LayoutParams(px(52), px(44));
+        beside.leftMargin = px(8);
+        right.addView(raw, beside);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(px(44), px(44));
         lp.leftMargin = px(8);
         right.addView(more, lp);
@@ -975,7 +1043,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
 
         LinearLayout slider = box();
         LinearLayout top = new LinearLayout(this);
-        TextView name = text(13, GOLD, true);
+        TextView name = text(13, accent, true);
         name.setText(R.string.cam_sharpness);
         name.setGravity(Gravity.START);
         sharpText = text(12, 0xbfffffff, false);
@@ -985,8 +1053,8 @@ public class MainActivity extends Activity implements CameraController.Listener,
         sharpBar.setMax(ElsRenderer.SHARPNESS_MAX);
         sharpBar.setProgress(sharpness());
         sharpBar.setContentDescription(getString(R.string.cam_sharpness));
-        sharpBar.setProgressTintList(android.content.res.ColorStateList.valueOf(GOLD));
-        sharpBar.setThumbTintList(android.content.res.ColorStateList.valueOf(GOLD));
+        sharpBar.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
+        sharpBar.setThumbTintList(android.content.res.ColorStateList.valueOf(accent));
         sharpBar.setPadding(px(10), px(10), px(10), px(6));
         sharpBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -1006,14 +1074,31 @@ public class MainActivity extends Activity implements CameraController.Listener,
         });
         slider.addView(top);
         slider.addView(sharpBar);
+        LinearLayout ends = new LinearLayout(this);
+        TextView none = text(11, 0x99ffffff, false), most = text(11, 0x99ffffff, false);
+        none.setText(R.string.cam_sharp_least);
+        none.setGravity(Gravity.START);
+        most.setText(R.string.cam_sharp_most);
+        ends.addView(none, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        ends.addView(most);
+        slider.addView(ends);
         sharpPanel = slider;
         LinearLayout progress = box();
-        finishText = text(13, Color.WHITE, true);
+        LinearLayout finishTop = new LinearLayout(this);
+        finishText = text(14, Color.WHITE, true);
+        finishText.setText(R.string.els_finish_working);
         finishText.setGravity(Gravity.START);
+        finishPercent = text(13, accent, true);
+        finishPercent.setFontFeatureSettings("tnum");
+        finishTop.addView(finishText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        finishTop.addView(finishPercent);
+        finishAbout = text(12, 0xb8ffffff, false);
+        finishAbout.setGravity(Gravity.START);
         finishBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        finishBar.setProgressTintList(android.content.res.ColorStateList.valueOf(GOLD));
-        progress.addView(finishText);
+        finishBar.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
+        progress.addView(finishTop);
         progress.addView(finishBar);
+        progress.addView(finishAbout);
         finishPanel = progress;
 
         LinearLayout modes = new LinearLayout(this);
@@ -1027,9 +1112,9 @@ public class MainActivity extends Activity implements CameraController.Listener,
         gallery.setScaleType(ImageView.ScaleType.CENTER_CROP);
         GradientDrawable frame = shape(0xff3a3f46, px(12));
         gallery.setBackground(frame);
-        GradientDrawable edge = shape(0, px(12));
-        edge.setStroke(px(2), 0xd9ffffff);
-        gallery.setForeground(edge);
+        galleryFrame = new GalleryFrame(px(12), px(1), accent);
+        gallery.setForeground(galleryFrame);
+        gallery.setOnLongClickListener(v -> playMotion());
         gallery.setClipToOutline(true);
         gallery.setOutlineProvider(new ViewOutlineProvider() {
             @Override
@@ -1054,7 +1139,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         panelText.setPadding(0, 0, 0, px(20));
         panelButton = text(15, Color.BLACK, true);
         panelButton.setText(R.string.cam_allow);
-        panelButton.setBackground(shape(GOLD, px(23)));
+        panelButton.setBackground(shape(accent, px(23)));
         panelButton.setOnClickListener(v -> askAgain());
         ask.addView(panelText);
         ask.addView(panelButton, new LinearLayout.LayoutParams(px(220), px(46)));
@@ -1175,7 +1260,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
             String z = Zoom.label(i == chosen ? zoom : buttons.get(i));
             b.setText(i == chosen ? z : z.substring(0, z.length() - 1));
             b.setContentDescription(getString(R.string.cam_zoom, z));
-            b.setTextColor(i == chosen ? GOLD : Color.WHITE);
+            b.setTextColor(i == chosen ? accent : Color.WHITE);
             b.setBackground(i == chosen ? shape(0x24ffffff, px(20)) : null);
         }
         turnIcons(false);
@@ -1193,9 +1278,9 @@ public class MainActivity extends Activity implements CameraController.Listener,
         android.text.SpannableString words = new android.text.SpannableString(getString(R.string.cam_els) + "  " + way);
         words.setSpan(new android.text.style.ForegroundColorSpan(0xb3ffffff), getString(R.string.cam_els).length(), words.length(), 0);
         els.setText(words);
-        els.setTextColor(elsOn() ? GOLD : 0xb3ffffff);
+        els.setTextColor(elsOn() ? accent : 0xb3ffffff);
         sharp.setVisibility(!video ? View.GONE : filming ? View.INVISIBLE : View.VISIBLE);
-        sharp.setColorFilter(sharpPanel.getVisibility() == View.VISIBLE ? GOLD : Color.WHITE);
+        sharp.setColorFilter(sharpPanel.getVisibility() == View.VISIBLE ? accent : Color.WHITE);
         if( !video || filming )
             sharpPanel.setVisibility(View.GONE);
         showSharpness();
@@ -1205,18 +1290,21 @@ public class MainActivity extends Activity implements CameraController.Listener,
         flash.setVisibility(hasFlash ? View.VISIBLE : View.INVISIBLE);
         int state = video ? (torch ? CameraController.FLASH_ON : CameraController.FLASH_OFF) : flashMode;
         flash.setImageResource(state == CameraController.FLASH_OFF ? R.drawable.ic_flash_off : state == CameraController.FLASH_AUTO ? R.drawable.ic_flash_auto : R.drawable.ic_flash_on);
-        flash.setColorFilter(state == CameraController.FLASH_OFF ? Color.WHITE : GOLD);
+        flash.setColorFilter(state == CameraController.FLASH_OFF ? Color.WHITE : accent);
         flash.setContentDescription(getString(R.string.cam_flash) + " " + getString(state == CameraController.FLASH_OFF ? R.string.cam_off
                 : state == CameraController.FLASH_AUTO ? R.string.cam_auto : R.string.cam_on));
         boolean hasRaw = !video && camera != null && camera.raw, rawOn = prefs.getBoolean(Prefs.RAW, false);
         raw.setVisibility(hasRaw ? View.VISIBLE : View.GONE);
-        raw.setTextColor(rawOn ? GOLD : 0xb3ffffff);
+        motionButton.setVisibility(video ? View.GONE : View.VISIBLE);
+        motionButton.setColorFilter(motionOn() ? accent : Color.WHITE);
+        motionButton.setContentDescription(getString(R.string.els_ui_motion_photo) + " " + getString(motionOn() ? R.string.cam_on : R.string.cam_off));
+        raw.setTextColor(rawOn ? accent : 0xb3ffffff);
         raw.setContentDescription(getString(R.string.cam_raw) + " " + getString(rawOn ? R.string.cam_on : R.string.cam_off));
         label.setVisibility(video && videoSize != null ? View.VISIBLE : View.GONE);
         if( videoSize != null )
             label.setText(Sizes.label(videoSize, FPS));
-        videoName.setTextColor(video ? GOLD : 0xb3ffffff);
-        photoName.setTextColor(video ? 0xb3ffffff : GOLD);
+        videoName.setTextColor(video ? accent : 0xb3ffffff);
+        photoName.setTextColor(video ? 0xb3ffffff : accent);
         int others = filming ? View.INVISIBLE : View.VISIBLE;
         videoName.setVisibility(others);
         photoName.setVisibility(others);
@@ -1232,6 +1320,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         views.add(flash);
         views.add(raw);
         views.add(sharp);
+        views.add(motionButton);
         views.add(more);
         views.add(gallery);
         views.add(flip);

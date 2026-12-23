@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.preference.PreferenceManager;
 
+import com.elscamera.engine.ElsMotionRecorder;
+
 import java.util.HashSet;
 import java.util.Set;
 
@@ -15,6 +17,21 @@ final class Prefs {
     /** Notifications were asked for: Android shows its question only twice anyway. */
     static final String ASKED_NOTIFICATIONS = "els_camera_asked_notifications";
     private static final String FAILED = "els_camera_failed_sizes", FAILED_VERSION = "els_camera_failed_version";
+
+    static final String ACCENT = "preference_els_camera_accent", MOTION = ElsMotionRecorder.PREF;
+    /** The approved colours: gold, white, blue, green, orange, pink. */
+    static final int[] ACCENTS = {0xffe6b84c, 0xfff2f2f2, 0xff5aa9f0, 0xff5cc27a, 0xfff08a3c, 0xffee7ba6};
+    static final int[] ACCENT_NAMES = {R.string.cam_gold, R.string.cam_white, R.string.cam_blue, R.string.cam_green, R.string.cam_orange, R.string.cam_pink};
+
+    /** Which of ACCENTS. */
+    static int accentIndex(Context context) {
+        int i = of(context).getInt(ACCENT, 0);
+        return i >= 0 && i < ACCENTS.length ? i : 0;
+    }
+
+    static int accent(Context context) {
+        return ACCENTS[accentIndex(context)];
+    }
 
     private Prefs() {
     }

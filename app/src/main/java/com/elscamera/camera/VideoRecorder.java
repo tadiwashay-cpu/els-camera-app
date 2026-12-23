@@ -659,10 +659,10 @@ public final class VideoRecorder implements SoundRecorder.Sink {
             heat = ((PowerManager)app.getSystemService(Context.POWER_SERVICE)).getCurrentThermalStatus();
         CameraController c = camera;
         SoundRecorder s = sound;
-        path.eachSecond(c != null ? c.getReadoutNs() : 0, heat);
-        ElsDiagnostics.sample(String.format(Locale.US, "file: out %.1f fps, camera %.1f, dropped %d (camera %d), %d frames, %d MB, queue %d KB, waits %d, sound %s, heat %d",
+        path.eachSecond(c != null ? c.getReadoutNs() : 0, heat, c != null ? c.getFps() : 0.0f);
+        ElsDiagnostics.sample(String.format(Locale.US, "file: out %.1f fps, camera %.1f, dropped %d (camera %d), %d frames, %d MB, queue %d KB, waits %d, sound %s, heat %d, light: %s",
                 meter.getFps(), c != null ? c.getFps() : 0.0f, meter.getDroppedFrames(), c != null ? c.getDropped() : 0, mp4.frames(), mp4.bytes() >> 20,
-                waiting >> 10, waits, s != null ? s.level() : "off", heat));
+                waiting >> 10, waits, s != null ? s.level() : "off", heat, c != null ? c.getLight() : "?"));
     }
 
     /** Writer thread: makes the file whole. */

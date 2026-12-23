@@ -7,6 +7,8 @@ import android.os.Handler;
 import android.os.Looper;
 
 import com.elscamera.app.ElsDiagnostics;
+import com.elscamera.app.ElsMotionPhoto;
+import com.elscamera.engine.ElsMotionRecorder;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -42,7 +44,7 @@ public final class PhotoSaver {
         void write(OutputStream out) throws IOException;
     }
 
-    private static void save(Context context, String name, String type, Content content, Done done) {
+    private static void save(Context context, String name, String type, Content content, ElsMotionRecorder.Clip clip, Done done) {
         long start = System.nanoTime();
         MediaFiles.Item item = null;
         Uri uri = null;
@@ -53,7 +55,17 @@ public final class PhotoSaver {
                 content.write(out);
             }
             whole = true;
-            uri = MediaFiles.publish(context, item);
+            if( clip != null && item.uri != null ) {
+                // hidden until its video is in: a gallery that sees it before keeps it as a still
+                uri = item.uri;
+                ElsMotionPhoto.setHidden(context, uri, true);
+                ElsMotionPhoto.add(context, clip, uri, null, true);
+            }
+            else {
+                uri = MediaFiles.publish(context, item);
+                if( clip != null )
+                    ElsMotionPhoto.add(context, clip, null, item.file, false);
+            }
             ElsDiagnostics.event("saved " + item.name + " in " + (System.nanoTime() - start) / 1000000 + " ms" + (uri == null ? ", but the gallery didn't take it" : ""));
         }
         catch(IOException | RuntimeException | OutOfMemoryError e) {
@@ -66,8 +78,8 @@ public final class PhotoSaver {
         main.post(() -> done.saved(ok ? (result != null ? result : Uri.EMPTY) : null, type));
     }
 
-    static void jpeg(final Context app, final String name, final byte[] data, final Done done) {
-        run(() -> save(app, name, MediaFiles.JPEG, out -> out.write(data), done));
+    static void jpeg(final Context app, final String name, final byte[] data, final ElsMotionRecorder.Clip clip, final Done done) {
+        run(() -> save(app, name, MediaFiles.JPEG, out -> out.write(data), clip, done));
     }
 
     static void raw(final Context app, final CameraController.Raw raw, final Done done) {
@@ -78,7 +90,7 @@ public final class PhotoSaver {
                         dng.setOrientation(Turn.exif(raw.turn));
                         dng.writeImage(out, raw.image);
                     }
-                }, done);
+                }, null, done);
             }
             finally {
                 raw.release();

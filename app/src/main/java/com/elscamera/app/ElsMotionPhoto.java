@@ -28,7 +28,7 @@ import java.util.concurrent.Executors;
 
 /** ELS motion photos: matches clips to photos, and adds the clip once the photo is saved. The
  *  photo is saved as always first, so whatever goes wrong here, there is a photo. */
-class ElsMotionPhoto {
+public class ElsMotionPhoto {
     private static final String TAG = "ElsMotionPhoto";
     private static final long MAX_PHOTO = 60L * 1024 * 1024;
     private static final Map<Date, ElsMotionRecorder.Clip> clips = new HashMap<>();
@@ -55,7 +55,7 @@ class ElsMotionPhoto {
     private static final Map<String, Runnable> waiting = new HashMap<>(); // on the photo being shown
 
     /** Call before a photo is left hidden for its video. */
-    static synchronized void setHidden(Context context, Uri uri, boolean hidden) {
+    public static synchronized void setHidden(Context context, Uri uri, boolean hidden) {
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
         StringBuilder sb = new StringBuilder();
         for(String line : prefs.getString(PREF_HIDDEN, "").split("\n")) {
@@ -129,7 +129,7 @@ class ElsMotionPhoto {
     /** Adds the clip to a photo that has been saved. Returns at once. One of uri and file is null.
      *  @param hidden Whether the photo is hidden from galleries until this is done: a gallery that
      *                sees it before keeps it as a still (els.58 on the 12C). */
-    static void add(Context activity, final ElsMotionRecorder.Clip clip, final Uri uri, final File file, final boolean hidden) {
+    public static void add(Context activity, final ElsMotionRecorder.Clip clip, final Uri uri, final File file, final boolean hidden) {
         if( hidden ) {
             synchronized( ElsMotionPhoto.class ) {
                 queued.add(uri.toString());

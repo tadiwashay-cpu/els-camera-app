@@ -93,7 +93,18 @@ public class ElsPhoneCheck {
 
     public static boolean after(Context context, long pixels) {
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
-        return after(when(prefs), pixels, isWeak(context), prefs.getLong(PREF_LIVE_SLOW_PIXELS, Long.MAX_VALUE));
+        String when = when(prefs);
+        // a look that is only made while finishing is asked for: Auto has to finish then
+        return WHEN_AUTO.equals(when) && looksOn(prefs) || after(when, pixels, isWeak(context), prefs.getLong(PREF_LIVE_SLOW_PIXELS, Long.MAX_VALUE));
+    }
+
+    /** Whether something is on that only the finishing after filming can do. */
+    public static boolean looksOn(SharedPreferences prefs) {
+        for(String key : new String[]{ElsRenderer.PREF_AFTER_COLOUR, ElsMotionBlend.PREF, ElsMotionBlend.PREF_60, com.elscamera.app.ElsFinisher.PREF_SLOW}) {
+            if( prefs.getBoolean(key, false) )
+                return true;
+        }
+        return false;
     }
 
     public static int [] bestSize(Context context) {
@@ -116,7 +127,7 @@ public class ElsPhoneCheck {
     public static String describe(Context context) {
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
         long slow = prefs.getLong(PREF_LIVE_SLOW_PIXELS, Long.MAX_VALUE);
-        return String.format(java.util.Locale.US, "%s, phone %s (analysis %.1f ms, graphics %.1f ms)%s", when(prefs), isWeak(context) ? "weak" : "strong",
+        return String.format(java.util.Locale.US, "%s%s, phone %s (analysis %.1f ms, graphics %.1f ms)%s", when(prefs), looksOn(prefs) ? " with looks made afterwards" : "", isWeak(context) ? "weak" : "strong",
                 prefs.getFloat(PREF_ANALYSIS_MS, 0.0f), prefs.getFloat(PREF_GPU_MS, 0.0f), slow == Long.MAX_VALUE ? "" : ", live too slow from " + slow + " pixels");
     }
 

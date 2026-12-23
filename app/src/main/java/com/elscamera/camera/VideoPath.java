@@ -16,8 +16,9 @@ public interface VideoPath {
     Surface input();
 
     /** @param readoutNs How long the sensor takes from its first to its last row, 0 if not known.
-     *  @param heat      PowerManager's thermal status, or -1. */
-    default void eachSecond(long readoutNs, int heat) {
+     *  @param heat      PowerManager's thermal status, or -1.
+     *  @param cameraFps What the camera reports, 0 if not known. */
+    default void eachSecond(long readoutNs, int heat, float cameraFps) {
     }
 
     /** The user chose a point in the camera's picture, 0 to 1 from its top left. */

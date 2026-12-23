@@ -65,7 +65,7 @@ class CameraLayout extends ViewGroup {
         exactly(flip, p.flip);
         own(label, inside, h);
         own(zoom, inside, h);
-        int box = Math.min(inside, Math.round(360 * getResources().getDisplayMetrics().density));
+        int box = Math.min(inside - Math.round(32 * getResources().getDisplayMetrics().density), Math.round(360 * getResources().getDisplayMetrics().density));
         own(sharpness, box, h);
         own(finishing, box, h);
         exactly(panel, w, h);

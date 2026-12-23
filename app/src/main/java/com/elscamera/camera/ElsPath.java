@@ -75,7 +75,8 @@ public final class ElsPath implements VideoPath {
     }
 
     @Override
-    public void eachSecond(long readoutNs, int heat) {
+    public void eachSecond(long readoutNs, int heat, float cameraFps) {
+        renderer.setCameraFps(cameraFps);
         if( readoutNs > 0 )
             renderer.setReadoutSkew(readoutNs);
         if( heat >= 0 )

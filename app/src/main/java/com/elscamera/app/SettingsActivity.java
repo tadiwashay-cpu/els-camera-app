@@ -19,6 +19,7 @@ import android.widget.TextView;
 
 import com.elscamera.camera.Dim;
 import com.elscamera.camera.Sizes;
+import com.elscamera.engine.ElsMotionBlend;
 import com.elscamera.engine.ElsPhoneCheck;
 import com.elscamera.engine.ElsRenderer;
 import com.elscamera.engine.ElsStabilizeMode;
@@ -66,7 +67,7 @@ public class SettingsActivity extends Activity {
                 Dim d = Dim.parse(s);
                 if( d == null )
                     continue;
-                final TextView mark = text(s.equals(now) ? "\u2713" : "", 17, MainActivity.GOLD);
+                final TextView mark = text(s.equals(now) ? "\u2713" : "", 17, Prefs.accent(this));
                 marks.add(mark);
                 row(Sizes.label(d, 30), s, mark, () -> {
                     prefs.edit().putString(Prefs.VIDEO_SIZE, s).apply();
@@ -91,12 +92,21 @@ public class SettingsActivity extends Activity {
                         R.string.cam_style_lock_desc, R.string.cam_style_auto_desc});
         section(R.string.cam_horizon_heading);
         toggle(R.string.cam_horizon, R.string.cam_horizon_desc, ElsRenderer.PREF_HORIZON, ElsRenderer.PREF_HORIZON_DEFAULT);
+        section(R.string.cam_finishing);
+        row(getString(R.string.cam_looks), getString(R.string.cam_looks_desc), null, null);
+        toggle(R.string.els_ui_finish_colour, R.string.els_ui_finish_colour_desc, ElsRenderer.PREF_AFTER_COLOUR, false);
+        toggle(R.string.els_ui_finish_60, R.string.els_ui_finish_60_desc, ElsMotionBlend.PREF_60, false);
+        toggle(R.string.els_ui_finish_blend, R.string.els_ui_finish_blend_desc, ElsMotionBlend.PREF, false);
+        toggle(R.string.els_ui_finish_slow, R.string.els_ui_finish_slow_desc, ElsFinisher.PREF_SLOW, false);
+        toggle(R.string.cam_charging, R.string.cam_charging_desc, ElsFinishService.PREF_CHARGING, false);
+        row(getString(R.string.cam_background), getString(R.string.cam_background_desc), text(getString(R.string.cam_set_up), 15, Prefs.accent(this)), this::openAppInfo);
         section(R.string.cam_photo_heading);
         if( getIntent().getBooleanExtra(HAS_RAW, false) )
             toggle(R.string.cam_raw_title, R.string.cam_raw_desc, Prefs.RAW, false);
         else
             row(getString(R.string.cam_raw_title), getString(R.string.cam_raw_none), null, null);
         section(R.string.cam_screen);
+        accents();
         toggle(R.string.cam_grid, 0, Prefs.GRID, true);
         section(R.string.cam_help);
         row(getString(R.string.els_diagnostics), getString(R.string.cam_log_desc), null, () -> startActivity(new Intent(this, ElsDiagnosticsActivity.class)));
@@ -183,11 +193,51 @@ public class SettingsActivity extends Activity {
         return r;
     }
 
+    private void accents() {
+        int now = Prefs.accentIndex(this);
+        row(getString(R.string.cam_accent), null, text(getString(Prefs.ACCENT_NAMES[now]), 13, 0xa6ffffff), null);
+        LinearLayout colours = new LinearLayout(this);
+        colours.setPadding(px(10), 0, px(10), px(12));
+        for(int i = 0; i < Prefs.ACCENTS.length; i++) {
+            final int index = i;
+            GradientDrawable dot = new GradientDrawable();
+            dot.setShape(GradientDrawable.OVAL);
+            dot.setColor(Prefs.ACCENTS[i]);
+            GradientDrawable ring = new GradientDrawable();
+            ring.setShape(GradientDrawable.OVAL);
+            ring.setStroke(px(2), i == now ? Color.WHITE : Color.TRANSPARENT);
+            android.graphics.drawable.LayerDrawable both = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{ring, dot});
+            both.setLayerInset(1, px(6), px(6), px(6), px(6));
+            View v = new View(this);
+            v.setBackground(both);
+            v.setContentDescription(getString(Prefs.ACCENT_NAMES[i]));
+            v.setOnClickListener(w -> {
+                prefs.edit().putInt(Prefs.ACCENT, index).apply();
+                recreate();
+            });
+            LinearLayout cell = new LinearLayout(this);
+            cell.setGravity(Gravity.CENTER);
+            cell.addView(v, new LinearLayout.LayoutParams(px(44), px(44)));
+            colours.addView(cell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        card.addView(colours);
+    }
+
+    /** Where phones like Xiaomi's let an app go on in the background. */
+    private void openAppInfo() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", getPackageName(), null)));
+        }
+        catch(android.content.ActivityNotFoundException e) {
+            ElsDiagnostics.error("opening the app's settings", e);
+        }
+    }
+
     /** One of several, each with a line about it. */
     private void choice(final String key, String now, final String[] values, int[] names, int[] about) {
         final ArrayList<TextView> all = new ArrayList<>();
         for(int i = 0; i < values.length; i++) {
-            final TextView mark = text(values[i].equals(now) ? "\u2713" : "", 17, MainActivity.GOLD);
+            final TextView mark = text(values[i].equals(now) ? "\u2713" : "", 17, Prefs.accent(this));
             final String value = values[i];
             all.add(mark);
             row(getString(names[i]), getString(about[i]), mark, () -> {
@@ -203,6 +253,10 @@ public class SettingsActivity extends Activity {
         final Switch s = new Switch(this);
         s.setChecked(prefs.getBoolean(key, otherwise));
         s.setClickable(false); // the whole row is
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        int accent = Prefs.accent(this);
+        s.setThumbTintList(new android.content.res.ColorStateList(states, new int[]{accent, 0xffb8b8bd}));
+        s.setTrackTintList(new android.content.res.ColorStateList(states, new int[]{accent, 0xff8e8e93}));
         s.setFocusable(false);
         row(getString(name), about != 0 ? getString(about) : null, s, () -> {
             s.setChecked(!s.isChecked());

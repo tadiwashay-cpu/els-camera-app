@@ -27,7 +27,7 @@ import com.elscamera.engine.ElsPhoneCheck;
  *  leaves it for the next start; Skip doesn't. */
 class ElsPhoneCheckDialog extends Dialog {
     private static final String TAG = "ElsPhoneCheckDialog";
-    private static final int GOLD = 0xFFFFD60A;
+    private final int accent;
 
     interface Host {
         /** The size to suggest, e.g. "1920 × 1080", or null if it is in use or not offered. */
@@ -44,6 +44,7 @@ class ElsPhoneCheckDialog extends Dialog {
 
     ElsPhoneCheckDialog(Context context, Host host) {
         super(context);
+        accent = Prefs.accent(context);
         this.host = host;
         this.dp = context.getResources().getDisplayMetrics().density;
         setCanceledOnTouchOutside(false);
@@ -72,7 +73,7 @@ class ElsPhoneCheckDialog extends Dialog {
         text(R.string.els_check_running, 14, false, 0xFFAEAEB2);
         final ProgressBar bar = new ProgressBar(getContext(), null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
-        bar.setProgressTintList(ColorStateList.valueOf(GOLD));
+        bar.setProgressTintList(ColorStateList.valueOf(accent));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = px(16);
         lp.bottomMargin = px(8);
@@ -179,10 +180,10 @@ class ElsPhoneCheckDialog extends Dialog {
         t.setGravity(Gravity.CENTER);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        t.setTextColor(main ? Color.BLACK : GOLD);
+        t.setTextColor(main ? Color.BLACK : accent);
         if( main ) {
             GradientDrawable d = new GradientDrawable();
-            d.setColor(GOLD);
+            d.setColor(accent);
             d.setCornerRadius(px(23));
             t.setBackground(d);
         }

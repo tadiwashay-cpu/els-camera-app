@@ -37,6 +37,8 @@ public class ElsMotionEstimator {
     private static final int GRID_X = 16, GRID_Y = 9; // one point per cell at most
     private static final int BORDER = 8; // no new points this close to the edge
     private static final double MIN_CORNER_SCORE = 150.0; // smallest eigenvalue of the 5x5 gradient matrix
+    /** Mean grey level from which the full corner score is asked for, and the least share of it. */
+    private static final double FULL_BRIGHTNESS = 50.0, LEAST_SCORE_SHARE = 0.12;
     private static final int RANSAC_ITERATIONS = 80;
     private static final int RANSAC_ITERATIONS_LIGHT = 50;
     private static final double MAX_ROTATION = Math.toRadians(10.0); // per frame; more is a bad estimate
@@ -180,6 +182,10 @@ public class ElsMotionEstimator {
         // positions are pixel indices (pixel centres), so the image centre is at (width - 1) / 2
         this.cx = 0.5 * (width - 1);
         this.cy = 0.5 * (height - 1);
+        int cellWidth = width / GRID_X + 2;
+        cornerProducts = new double[3 * (cellWidth + 8)];
+        for(int i = 0; i < 5; i++)
+            cornerRows[i] = new double[3 * (cellWidth / 2 + 2)];
         int w = width, h = height;
         for(int l = 0; l < LEVELS; l++) {
             levelWidth[l] = w;
@@ -211,6 +217,7 @@ public class ElsMotionEstimator {
     }
 
     public void reset() {
+        java.util.Arrays.fill(resting, 0);
         havePrev = false;
         count = 0;
         prediction = ElsMath.identity();
@@ -237,6 +244,13 @@ public class ElsMotionEstimator {
      */
     public Result estimate(byte[] luma) {
         long start = System.nanoTime();
+        // contrast falls with the light: in a dark picture weaker corners are the real ones
+        long sum = 0;
+        int step = 7, seen = 0;
+        for(int i = 0; i < luma.length; i += step, seen++)
+            sum += luma[i] & 0xff;
+        double bright = Math.min(1.0, (sum / (double)Math.max(1, seen)) / FULL_BRIGHTNESS);
+        leastScore = MIN_CORNER_SCORE * Math.max(LEAST_SCORE_SHARE, bright * bright);
         Result result = new Result();
         buildPyramid(luma);
         long t1 = System.nanoTime();
@@ -970,6 +984,29 @@ public class ElsMotionEstimator {
         count = n;
     }
 
+    private final double[][] cornerRows = new double[5][];
+    /** Frames a grid cell without any corner (a wall, the dark) is left alone. */
+    private final int[] resting = new int[GRID_X * GRID_Y];
+    private double[] cornerProducts;
+    private double leastScore = MIN_CORNER_SCORE;
+
+    /** For `across` places two pixels apart, the sums of gx*gx, gx*gy and gy*gy over five pixels
+     *  of a row, the first starting at `from`. */
+    private void sumRow(float[] gxImg, float[] gyImg, int from, int across, double[] sums) {
+        double[] p = cornerProducts;
+        int n = 3 * (2 * across + 3);
+        for(int i = 0, at = from; i < n; i += 3, at++) {
+            double gxv = gxImg[at], gyv = gyImg[at];
+            p[i] = gxv * gxv;
+            p[i + 1] = gxv * gyv;
+            p[i + 2] = gyv * gyv;
+        }
+        for(int i = 0, k = 0; i < 3 * across; i++) {
+            sums[i] = p[k] + p[k + 3] + p[k + 6] + p[k + 9] + p[k + 12];
+            k += i % 3 == 2 ? 4 : 1; // the next value, or two pixels on
+        }
+    }
+
     /** Adds the best corner in each grid cell that has no point yet. Works on prev (the frame
      *  just analysed), whose gradients are ready.
      */
@@ -991,23 +1028,36 @@ public class ElsMotionEstimator {
             int cxCell = cell % GRID_X, cyCell = cell / GRID_X;
             if( half && ((cxCell + cyCell) & 1) != 0 )
                 continue;
+            if( resting[cell] > 0 ) {
+                resting[cell]--;
+                continue;
+            }
             int x0 = Math.max(BORDER, cxCell * width / GRID_X);
             int x1 = Math.min(width - BORDER, (cxCell + 1) * width / GRID_X);
             int y0 = Math.max(BORDER, cyCell * height / GRID_Y);
             int y1 = Math.min(height - BORDER, (cyCell + 1) * height / GRID_Y);
-            double bestScore = MIN_CORNER_SCORE;
+            double bestScore = leastScore;
             int bestX = -1, bestY = -1;
+            // the 5x5 sums share most of their work: each pixel's products and each row's sums
+            // of five are made once. In the dark, where few cells find a point, this runs over
+            // the whole frame every time (74 of 88 ms a frame on a Redmi 12C before)
+            int across = x1 > x0 ? (x1 - x0 + 1) / 2 : 0;
+            int[] rowOf = {-1, -1, -1, -1, -1};
             for(int y = y0; y < y1; y += 2) {
-                for(int x = x0; x < x1; x += 2) {
+                for(int dy = -2; dy <= 2; dy++) {
+                    int row = y + dy, slot = row % 5;
+                    if( rowOf[slot] == row )
+                        continue;
+                    rowOf[slot] = row;
+                    sumRow(gxImg, gyImg, row * width + x0 - 2, across, cornerRows[slot]);
+                }
+                for(int i = 0; i < across; i++) {
+                    int x = x0 + 2 * i, at = 3 * i;
                     double a = 0.0, b = 0.0, c = 0.0;
-                    for(int dy = -2; dy <= 2; dy++) {
-                        int base = (y + dy) * width + x - 2;
-                        for(int dx = 0; dx < 5; dx++) {
-                            double gxv = gxImg[base + dx], gyv = gyImg[base + dx];
-                            a += gxv * gxv;
-                            b += gxv * gyv;
-                            c += gyv * gyv;
-                        }
+                    for(double[] row : cornerRows) {
+                        a += row[at];
+                        b += row[at + 1];
+                        c += row[at + 2];
                     }
                     double score = 0.5 * (a + c) - Math.sqrt(0.25 * (a - c) * (a - c) + b * b);
                     if( score > bestScore ) {
@@ -1021,6 +1071,9 @@ public class ElsMotionEstimator {
                 px[count] = bestX;
                 py[count] = bestY;
                 count++;
+            }
+            else {
+                resting[cell] = 1 + cell % 3; // not all searched again in the same frame
             }
         }
     }
