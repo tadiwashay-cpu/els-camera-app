@@ -33,6 +33,7 @@ import com.elscamera.engine.ElsMotionEstimator;
 import com.elscamera.engine.ElsOfflinePath;
 import com.elscamera.engine.ElsRecordFile;
 import com.elscamera.engine.ElsRenderer;
+import com.elscamera.engine.ElsSharpen;
 import com.elscamera.engine.ElsTemporalNr;
 import com.elscamera.engine.ElsToneTrack;
 import com.elscamera.engine.ElsWarp;
@@ -108,6 +109,7 @@ public class ElsFinisher {
     private final File output;
     private boolean noiseCleaning = true;
     private boolean motionBlur = true;
+    private float soften, sharpen; // 0: as filmed
     private boolean motionBlend = false; // experimental optical-flow blur (ElsMotionBlend)
     private SharedPreferences colourPrefs; // set for the light and colour engine
     private ElsToneTrack toneTrack; // measured in pass 1, with colour on
@@ -238,6 +240,14 @@ public class ElsFinisher {
         noiseCleaning = on;
     }
 
+    /** The sharpness slider's level when it was filmed (the camera didn't sharpen, below its
+     *  maximum). */
+    public void setSharpness(int level) {
+        float[] amounts = ElsRenderer.afterSharpness(level);
+        soften = amounts[0];
+        sharpen = amounts[1];
+    }
+
     public void setMotionBlur(boolean on) {
         motionBlur = on;
     }
@@ -327,11 +337,11 @@ public class ElsFinisher {
             summary = String.format(Locale.US,
                     "finished %d x %d, %d frames at %.1f fps, focal %.2f, crop %.2f, tracking lost on %d frames,"
                             + " strong smoothing on %.0f%% of frames, measure %.1f s (analysis %.1f ms a frame), draw %.1f s,"
-                            + " GPU tracking: %s, noise cleaning %s, motion blur %s (%.1f draws a frame), OpenGL ES %d,"
+                            + " GPU tracking: %s, noise cleaning %s, soften %.2f, sharpen %.2f, motion blur %s (%.1f draws a frame), OpenGL ES %d,"
                             + " playback rotation %d, filmed at %.0f Mbps and finished at %.0f, decoded frames %s, frame store %s, motion blend and colour: %s, OpenGL errors: %s%s",
                     width, height, n, fps, focalNorm, cropZoom, lost, 100.0 * path.strongShare(),
                     (analysed - start) / 1000.0, cpuAnalysisNs / 1.0e6 / n, (total - (analysed - start)) / 1000.0,
-                    trackerReport, noiseCleaning ? "on (" + nrFrames + " frames)" : "off", motionBlur ? "on" : "off",
+                    trackerReport, noiseCleaning ? "on (" + nrFrames + " frames)" : "off", soften, sharpen, motionBlur ? "on" : "off",
                     blurDraws / (double)n, gles3 ? 3 : 2, Math.max(0, inputRotation), filmedBitrate / 1.0e6, finishedBitrate / 1.0e6, frameTurn,
                     frameStore, postNote, glNotes.length() > 0 ? glNotes.toString() : "none",
                     (sixty ? ", made 60 fps" : "") + (speed != 1.0 ? ", slowed to " + speed : "") + notes + resumed);
@@ -964,7 +974,7 @@ public class ElsFinisher {
 
     private Kept openKept() throws IOException {
         SharedPreferences p = colourPrefs;
-        String key = inputKey() + "|" + focalNorm + "|" + cropZoom + "|" + rollingShutter + noiseCleaning + motionBlur + motionBlend + sixty + speed;
+        String key = inputKey() + "|" + focalNorm + "|" + cropZoom + "|" + rollingShutter + noiseCleaning + motionBlur + motionBlend + sixty + speed + "|" + soften + "|" + sharpen;
         if( p != null ) {
             StringBuilder look = new StringBuilder();
             for(float v : ElsRenderer.afterLookValues(p))
@@ -1378,6 +1388,10 @@ public class ElsFinisher {
                 "uniform float uPrevOn;\n" +
                 "uniform float uNextOn;\n" +
                 "uniform float uAlpha;\n" +
+                "uniform vec2 uTexel;\n" +
+                "uniform float uSoften;\n" +
+                "uniform float uSharpen;\n" +
+                ElsSharpen.FUNCTION +
                 "float agree(vec3 c, vec3 o) {\n" +
                 "    vec3 e = abs(c - o);\n" +
                 "    return " + ElsTemporalNr.MAX_BLEND + " * (1.0 - smoothstep(" + ElsTemporalNr.LOW + ", " + ElsTemporalNr.HIGH + ", max(e.r, max(e.g, e.b))));\n" +
@@ -1396,8 +1410,23 @@ public class ElsFinisher {
                 "        float a = agree(c, n);\n" +
                 "        sum += a * n; w += a;\n" +
                 "    }\n" +
-                "    gl_FragColor = vec4(sum / w, uAlpha);\n" +
+                "    c = sum / w;\n" +
+                "    if (uSoften > 0.0 || uSharpen > 0.0) {\n" +
+                "        // on the brightness of the frame itself, as while filming (ElsRenderer)\n" +
+                "        float y = " + grey("vTex") + ";\n" +
+                "        float l = " + grey("vTex - vec2(uTexel.x, 0.0)") + ";\n" +
+                "        float r = " + grey("vTex + vec2(uTexel.x, 0.0)") + ";\n" +
+                "        float u = " + grey("vTex - vec2(0.0, uTexel.y)") + ";\n" +
+                "        float d = " + grey("vTex + vec2(0.0, uTexel.y)") + ";\n" +
+                "        float avg = (l + r + u + d) * 0.25;\n" +
+                "        c += uSoften * (avg - y) + uSharpen * elsSharpen(y, avg, min(min(l, r), min(u, d)), max(max(l, r), max(u, d)));\n" +
+                "    }\n" +
+                "    gl_FragColor = vec4(clamp(c, 0.0, 1.0), uAlpha);\n" +
                 "}\n";
+        }
+
+        private String grey(String at) {
+            return compact ? "texture2D(sCur, " + at + ").r" : "dot(texture2D(sCur, " + at + ").rgb, vec3(0.299, 0.587, 0.114))";
         }
 
         private String read(String sampler, String at) {
@@ -1617,6 +1646,9 @@ public class ElsFinisher {
                 }
                 GLES20.glUniform1f(prevOnLoc, usePrev ? 1.0f : 0.0f);
                 GLES20.glUniform1f(nextOnLoc, useNext ? 1.0f : 0.0f);
+                GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uTexel"), 1.0f / width, 1.0f / height);
+                GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uSoften"), soften);
+                GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uSharpen"), sharpen);
                 alpha = alphaLoc;
                 posLoc = this.posLoc;
                 texLoc = this.texLoc;

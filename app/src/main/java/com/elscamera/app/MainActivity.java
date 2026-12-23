@@ -42,14 +42,21 @@ import android.widget.Toast;
 import com.elscamera.camera.CameraController;
 import com.elscamera.camera.CameraInfo;
 import com.elscamera.camera.Dim;
+import com.elscamera.camera.ElsPath;
 import com.elscamera.camera.FileNames;
 import com.elscamera.camera.MediaFiles;
 import com.elscamera.camera.PhotoSaver;
+import com.elscamera.camera.Plan;
 import com.elscamera.camera.Sizes;
 import com.elscamera.camera.Turn;
 import com.elscamera.camera.VideoPath;
 import com.elscamera.camera.VideoRecorder;
 import com.elscamera.camera.Zoom;
+import com.elscamera.engine.ElsFrameMemory;
+import com.elscamera.engine.ElsPhoneCheck;
+import com.elscamera.engine.ElsRenderer;
+import com.elscamera.engine.ElsStabilizeMode;
+import com.elscamera.engine.ElsWarmUp;
 
 import java.util.ArrayList;
 import java.util.Date;
@@ -80,6 +87,12 @@ public class MainActivity extends Activity implements CameraController.Listener,
     private SurfaceView preview;
     private PreviewOverlay overlay;
     private View cover, panel;
+    private TextView els, sharpText, finishText;
+    private ImageView sharp;
+    private android.widget.SeekBar sharpBar;
+    private android.widget.ProgressBar finishBar;
+    private View sharpPanel, finishPanel;
+    private ElsPhoneCheckDialog phoneCheck;
     private TextView message, label, timer, raw, videoName, photoName, panelText, panelButton;
     private ImageView flash, more, gallery, flip;
     private LinearLayout zoomRow;
@@ -140,6 +153,8 @@ public class MainActivity extends Activity implements CameraController.Listener,
         if( turning.canDetectOrientation() )
             turning.enable();
         begin();
+        handler.removeCallbacks(finishingTick);
+        finishingTick.run();
     }
 
     @Override
@@ -148,6 +163,10 @@ public class MainActivity extends Activity implements CameraController.Listener,
         resumed = false;
         ElsDiagnostics.event("camera screen off" + (recorder != null ? " while filming" : ""));
         turning.disable();
+        handler.removeCallbacks(finishingTick);
+        if( phoneCheck != null )
+            phoneCheck.dismiss();
+        sharpPanel.setVisibility(View.GONE);
         closeCamera("the app was left"); // the surface goes next, and other apps may want the camera
         ready = false;
         cover();
@@ -234,6 +253,14 @@ public class MainActivity extends Activity implements CameraController.Listener,
             ask();
             return;
         }
+        if( Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !prefs.getBoolean(Prefs.ASKED_NOTIFICATIONS, false) ) {
+            // for the progress of videos being finished; without it that isn't shown outside the app
+            prefs.edit().putBoolean(Prefs.ASKED_NOTIFICATIONS, true).apply();
+            if( !may(Manifest.permission.POST_NOTIFICATIONS) ) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
+                return;
+            }
+        }
         final Context app = getApplicationContext();
         final boolean first = !recovered;
         recovered = true;
@@ -243,6 +270,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
             String[] newest = MediaFiles.newest(app); // the last one may have been deleted meanwhile
             showNewest(newest != null ? Uri.parse(newest[0]) : null, newest != null ? newest[1] : null);
         });
+        ElsFinishService.resumePending(this);
         if( cameras != null )
             apply();
         else
@@ -329,12 +357,21 @@ public class MainActivity extends Activity implements CameraController.Listener,
         overlay.setGrid(prefs.getBoolean(Prefs.GRID, true));
         List<Dim> sizes = camera.videoSizes(Prefs.failedSizes(this, camera.id));
         videoSize = Sizes.pickVideo(sizes, Dim.parse(prefs.getString(Prefs.VIDEO_SIZE, null)));
+        if( video && !prefs.getBoolean(ElsPhoneCheck.PREF_DONE, false) ) {
+            checkPhone(sizes); // before the camera is opened, or it would slow the test down
+            return;
+        }
+        if( video && elsOn() )
+            ElsWarmUp.start();
+        if( video )
+            ElsFrameMemory.warnIfLow(this);
         double ratio = video && videoSize != null ? videoSize.ratio() : Sizes.photo(camera.photoSizes()).ratio();
         int shortSide = Math.min(getResources().getDisplayMetrics().widthPixels, getResources().getDisplayMetrics().heightPixels);
         Dim size = Sizes.preview(camera.previewSizes(), ratio, shortSide);
         setup = new CameraController.Setup(camera, video, size, prefs.getBoolean(Prefs.RAW, false), FPS);
         controller.setFlash(flashMode);
         controller.setTorch(torch && video);
+        controller.setPlainPicture(sharpness() < ElsRenderer.SHARPNESS_MAX);
         overlay.clear();
         ready = false;
         cover();
@@ -498,12 +535,127 @@ public class MainActivity extends Activity implements CameraController.Listener,
         if( !sound )
             say(getString(R.string.cam_no_sound));
         stopping = quiet = false;
-        recorder = new VideoRecorder(this, names.video(new Date()), videoSize, FPS, pictureTurn(), sound, VideoPath.PLAIN, this);
+        sharpPanel.setVisibility(View.GONE);
+        ElsStabilizeMode mode = ElsStabilizeMode.get(ElsStabilizeMode.fromPref(prefs.getString(ElsStabilizeMode.PREF, ElsStabilizeMode.PREF_DEFAULT)));
+        Plan plan = plan(mode);
+        recorder = new VideoRecorder(this, names.video(new Date()), videoSize, FPS, pictureTurn(), sound, plan,
+                plan.way == Plan.Way.LIVE ? ElsPath.maker(getApplicationContext(), plan, camera, mode) : VideoPath.PLAIN, this);
         recorder.setCamera(controller);
         recorder.start();
         overlay.setKeep(true);
         show();
     }
+
+    private boolean elsOn() {
+        return prefs.getBoolean(ElsRenderer.PREF_STABILIZE, ElsRenderer.PREF_STABILIZE_DEFAULT);
+    }
+
+    private int sharpness() {
+        return ElsRenderer.sharpnessFromPrefs(prefs);
+    }
+
+    /** How a recording started now would be stabilized. */
+    private Plan plan(ElsStabilizeMode mode) {
+        Plan.Phone phone = new Plan.Phone();
+        phone.weak = ElsPhoneCheck.isWeak(this);
+        phone.frameMemory = ElsFrameMemory.budget(this);
+        phone.frames = Math.max(2, (int)Math.round(FPS * mode.lookaheadSeconds)) + ElsFrameMemory.TRANSIT_SLOTS;
+        phone.slowCapturePixels = prefs.getLong(ElsRenderer.PREF_SLOW_CAPTURE_PIXELS, Long.MAX_VALUE);
+        return Plan.choose(elsOn(), ElsPhoneCheck.after(this, videoSize.pixels()), videoSize, camera.fullRateSizes(), phone, mode.cropZoom, mode.cropZoomSameSize,
+                camera.focal(zoom, videoSize.ratio()), sharpness());
+    }
+
+    private void switchEls() {
+        if( busy() || !video )
+            return;
+        boolean on = !elsOn();
+        prefs.edit().putBoolean(ElsRenderer.PREF_STABILIZE, on).apply();
+        ElsDiagnostics.event("ELS " + (on ? "on" : "off"));
+        if( on )
+            ElsWarmUp.start();
+        show();
+    }
+
+    private void switchSharpness() {
+        if( recorder != null )
+            return;
+        sharpPanel.setVisibility(sharpPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+        show();
+    }
+
+    private void setSharpness(int level) {
+        if( level != sharpness() )
+            prefs.edit().putInt(ElsRenderer.PREF_SHARPNESS, level).apply();
+        controller.setPlainPicture(level < ElsRenderer.SHARPNESS_MAX);
+        showSharpness();
+    }
+
+    private void showSharpness() {
+        int level = sharpness();
+        String name = getString(level == 0 ? R.string.cam_sharp_none : level == 1 ? R.string.cam_sharp_soft : level == 2 ? R.string.cam_sharp_natural
+                : level == 3 ? R.string.cam_sharp_very_soft : level >= ElsRenderer.SHARPNESS_MAX ? R.string.cam_sharp_max : R.string.cam_sharp_more);
+        sharpText.setText(level + " \u00b7 " + (elsOn() || level >= ElsRenderer.SHARPNESS_MAX ? name : getString(R.string.cam_sharp_needs_els)));
+    }
+
+    /** The short speed test, once, before the first use of video. */
+    private void checkPhone(final List<Dim> sizes) {
+        if( phoneCheck != null )
+            return;
+        phoneCheck = new ElsPhoneCheckDialog(this, new ElsPhoneCheckDialog.Host() {
+            private Dim best() {
+                int[] b = ElsPhoneCheck.bestSize(MainActivity.this);
+                return new Dim(b[0], b[1]);
+            }
+
+            @Override
+            public String suggestion() {
+                Dim b = best();
+                return sizes.contains(b) && !b.equals(videoSize) ? Sizes.label(b, FPS) : null;
+            }
+
+            @Override
+            public void useSuggestion() {
+                prefs.edit().putString(Prefs.VIDEO_SIZE, best().toString()).apply();
+            }
+
+            @Override
+            public void finished() {
+                phoneCheck = null;
+                ElsDiagnostics.event("phone check: " + ElsPhoneCheck.describe(MainActivity.this));
+                apply();
+            }
+        });
+        phoneCheck.setOnDismissListener(d -> {
+            if( !resumed )
+                phoneCheck = null; // cut off by leaving: again next time
+        });
+        phoneCheck.show();
+    }
+
+    /** Shows how far a video being finished is. */
+    private final Runnable finishingTick = new Runnable() {
+        private boolean was;
+
+        @Override
+        public void run() {
+            handler.removeCallbacks(this);
+            int percent = ElsFinishService.getPercent();
+            boolean now = percent >= 0 && recorder == null;
+            finishPanel.setVisibility(now ? View.VISIBLE : View.GONE);
+            if( now ) {
+                String text = getString(R.string.els_finish_keep_open, percent);
+                if( !text.contentEquals(finishText.getText()) )
+                    finishText.setText(text);
+                finishBar.setProgress(percent);
+            }
+            else if( was && percent < 0 && newestUri != null ) {
+                newFile(Uri.parse(newestUri), newestType); // it looks a little different now
+            }
+            was = percent >= 0;
+            if( resumed )
+                handler.postDelayed(this, 1000);
+        }
+    };
 
     private void stopRecording(String why) {
         if( recorder == null || stopping )
@@ -754,6 +906,18 @@ public class MainActivity extends Activity implements CameraController.Listener,
         return v;
     }
 
+    /** A dark panel over the preview. */
+    private LinearLayout box() {
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.setPadding(px(16), px(12), px(16), px(10));
+        b.setBackground(shape(0xa6000000, px(16)));
+        b.setMinimumWidth(px(280));
+        b.setClickable(true); // touches don't go through to the preview
+        b.setVisibility(View.GONE);
+        return b;
+    }
+
     private TextView modeName(int name, boolean isVideo) {
         TextView v = text(13, Color.WHITE, true);
         v.setText(name);
@@ -788,7 +952,14 @@ public class MainActivity extends Activity implements CameraController.Listener,
         raw.setBackground(shape(0x26ffffff, px(22)));
         raw.setOnClickListener(v -> switchRaw());
         more = icon(R.drawable.ic_more, R.string.cam_settings, 0x26ffffff, this::openSettings);
+        els = text(13, GOLD, true);
+        els.setBackground(shape(0x26ffffff, px(18)));
+        els.setPadding(px(16), 0, px(16), 0);
+        els.setMinHeight(px(36));
+        els.setOnClickListener(v -> switchEls());
+        sharp = icon(R.drawable.ic_sharpness, R.string.cam_sharpness, 0x26ffffff, this::switchSharpness);
         LinearLayout right = new LinearLayout(this);
+        right.addView(sharp, new LinearLayout.LayoutParams(px(44), px(44)));
         right.addView(raw, new LinearLayout.LayoutParams(px(52), px(44)));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(px(44), px(44));
         lp.leftMargin = px(8);
@@ -801,6 +972,49 @@ public class MainActivity extends Activity implements CameraController.Listener,
         zoomRow = new LinearLayout(this);
         zoomRow.setPadding(px(4), px(4), px(4), px(4));
         zoomRow.setBackground(shape(0x73000000, px(24)));
+
+        LinearLayout slider = box();
+        LinearLayout top = new LinearLayout(this);
+        TextView name = text(13, GOLD, true);
+        name.setText(R.string.cam_sharpness);
+        name.setGravity(Gravity.START);
+        sharpText = text(12, 0xbfffffff, false);
+        top.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        top.addView(sharpText);
+        sharpBar = new android.widget.SeekBar(this);
+        sharpBar.setMax(ElsRenderer.SHARPNESS_MAX);
+        sharpBar.setProgress(sharpness());
+        sharpBar.setContentDescription(getString(R.string.cam_sharpness));
+        sharpBar.setProgressTintList(android.content.res.ColorStateList.valueOf(GOLD));
+        sharpBar.setThumbTintList(android.content.res.ColorStateList.valueOf(GOLD));
+        sharpBar.setPadding(px(10), px(10), px(10), px(6));
+        sharpBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar bar, int level, boolean user) {
+                if( user )
+                    setSharpness(level);
+            }
+
+            @Override
+            public void onStartTrackingTouch(android.widget.SeekBar bar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(android.widget.SeekBar bar) {
+                ElsDiagnostics.event("sharpness " + sharpness());
+            }
+        });
+        slider.addView(top);
+        slider.addView(sharpBar);
+        sharpPanel = slider;
+        LinearLayout progress = box();
+        finishText = text(13, Color.WHITE, true);
+        finishText.setGravity(Gravity.START);
+        finishBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        finishBar.setProgressTintList(android.content.res.ColorStateList.valueOf(GOLD));
+        progress.addView(finishText);
+        progress.addView(finishBar);
+        finishPanel = progress;
 
         LinearLayout modes = new LinearLayout(this);
         modes.setGravity(Gravity.CENTER);
@@ -852,6 +1066,9 @@ public class MainActivity extends Activity implements CameraController.Listener,
         root.message = message;
         root.flash = flash;
         root.timer = timer;
+        root.els = els;
+        root.sharpness = sharpPanel;
+        root.finishing = finishPanel;
         root.right = right;
         root.modes = modes;
         root.gallery = gallery;
@@ -860,7 +1077,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         root.label = label;
         root.zoom = zoomRow;
         root.panel = panel;
-        for(View v : new View[]{preview, cover, overlay, message, flash, timer, right, modes, gallery, shutter, flip, label, zoomRow, panel})
+        for(View v : new View[]{preview, cover, overlay, message, flash, els, timer, right, modes, gallery, shutter, flip, label, zoomRow, finishPanel, sharpPanel, panel})
             root.addView(v);
     }
 
@@ -869,6 +1086,10 @@ public class MainActivity extends Activity implements CameraController.Listener,
         public void touched(float x, float y, boolean hold) {
             if( ready )
                 controller.touch(x, y, Turn.preview(camera.sensorTurn, display, camera.front), hold);
+            if( ready && recorder != null ) {
+                float[] p = Turn.toSensor(x, y, Turn.preview(camera.sensorTurn, display, camera.front), camera.front);
+                recorder.touch(p[0], p[1]);
+            }
         }
 
         @Override
@@ -967,6 +1188,17 @@ public class MainActivity extends Activity implements CameraController.Listener,
         shutter.setEnabled(on || (ready && !photoBusy && !filming));
         shutter.setContentDescription(getString(!video ? R.string.cam_take : on ? R.string.cam_stop : R.string.cam_start));
         timer.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
+        els.setVisibility(video && !filming ? View.VISIBLE : View.INVISIBLE);
+        String way = getString(!elsOn() ? R.string.cam_els_off : videoSize != null && ElsPhoneCheck.after(this, videoSize.pixels()) ? R.string.els_ui_when_after : R.string.els_ui_when_live);
+        android.text.SpannableString words = new android.text.SpannableString(getString(R.string.cam_els) + "  " + way);
+        words.setSpan(new android.text.style.ForegroundColorSpan(0xb3ffffff), getString(R.string.cam_els).length(), words.length(), 0);
+        els.setText(words);
+        els.setTextColor(elsOn() ? GOLD : 0xb3ffffff);
+        sharp.setVisibility(!video ? View.GONE : filming ? View.INVISIBLE : View.VISIBLE);
+        sharp.setColorFilter(sharpPanel.getVisibility() == View.VISIBLE ? GOLD : Color.WHITE);
+        if( !video || filming )
+            sharpPanel.setVisibility(View.GONE);
+        showSharpness();
         if( !on )
             timer.setText(R.string.cam_zero);
         boolean hasFlash = camera != null && camera.flash;
@@ -999,6 +1231,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         ArrayList<View> views = new ArrayList<>();
         views.add(flash);
         views.add(raw);
+        views.add(sharp);
         views.add(more);
         views.add(gallery);
         views.add(flip);

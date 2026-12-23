@@ -19,6 +19,9 @@ import android.widget.TextView;
 
 import com.elscamera.camera.Dim;
 import com.elscamera.camera.Sizes;
+import com.elscamera.engine.ElsPhoneCheck;
+import com.elscamera.engine.ElsRenderer;
+import com.elscamera.engine.ElsStabilizeMode;
 
 import java.util.ArrayList;
 
@@ -73,6 +76,21 @@ public class SettingsActivity extends Activity {
                 });
             }
         }
+        section(R.string.cam_stabilization);
+        toggle(R.string.cam_els_title, R.string.cam_els_desc, ElsRenderer.PREF_STABILIZE, ElsRenderer.PREF_STABILIZE_DEFAULT);
+        section(R.string.els_ui_when);
+        choice(ElsPhoneCheck.PREF_WHEN, ElsPhoneCheck.when(prefs), new String[]{ElsPhoneCheck.WHEN_AUTO, ElsPhoneCheck.WHEN_LIVE, ElsPhoneCheck.WHEN_AFTER},
+                new int[]{R.string.cam_when_auto, R.string.els_ui_when_live, R.string.els_ui_when_after},
+                new int[]{ElsPhoneCheck.isWeak(this) ? R.string.els_ui_when_auto_weak_desc : R.string.els_ui_when_auto_strong_desc,
+                        R.string.els_ui_when_live_desc, R.string.els_ui_finish_after_desc});
+        section(R.string.cam_style);
+        choice(ElsStabilizeMode.PREF, prefs.getString(ElsStabilizeMode.PREF, ElsStabilizeMode.PREF_DEFAULT),
+                new String[]{"standard", "walk", "pan", "super_steady", "lock", "auto"},
+                new int[]{R.string.cam_style_standard, R.string.cam_style_walk, R.string.cam_style_pan, R.string.cam_style_steady, R.string.cam_style_lock, R.string.cam_style_auto},
+                new int[]{R.string.cam_style_standard_desc, R.string.cam_style_walk_desc, R.string.cam_style_pan_desc, R.string.cam_style_steady_desc,
+                        R.string.cam_style_lock_desc, R.string.cam_style_auto_desc});
+        section(R.string.cam_horizon_heading);
+        toggle(R.string.cam_horizon, R.string.cam_horizon_desc, ElsRenderer.PREF_HORIZON, ElsRenderer.PREF_HORIZON_DEFAULT);
         section(R.string.cam_photo_heading);
         if( getIntent().getBooleanExtra(HAS_RAW, false) )
             toggle(R.string.cam_raw_title, R.string.cam_raw_desc, Prefs.RAW, false);
@@ -165,6 +183,22 @@ public class SettingsActivity extends Activity {
         return r;
     }
 
+    /** One of several, each with a line about it. */
+    private void choice(final String key, String now, final String[] values, int[] names, int[] about) {
+        final ArrayList<TextView> all = new ArrayList<>();
+        for(int i = 0; i < values.length; i++) {
+            final TextView mark = text(values[i].equals(now) ? "\u2713" : "", 17, MainActivity.GOLD);
+            final String value = values[i];
+            all.add(mark);
+            row(getString(names[i]), getString(about[i]), mark, () -> {
+                prefs.edit().putString(key, value).apply();
+                ElsDiagnostics.event("setting " + key + " " + value);
+                for(TextView m : all)
+                    m.setText(m == mark ? "\u2713" : "");
+            });
+        }
+    }
+
     private void toggle(int name, int about, final String key, boolean otherwise) {
         final Switch s = new Switch(this);
         s.setChecked(prefs.getBoolean(key, otherwise));
@@ -183,7 +217,7 @@ public class SettingsActivity extends Activity {
         phoneCheck = new ElsPhoneCheckDialog(this, new ElsPhoneCheckDialog.Host() {
             @Override
             public String suggestion() {
-                return null; // from build 2 on, when ELS runs
+                return null; // the sizes are further up
             }
 
             @Override

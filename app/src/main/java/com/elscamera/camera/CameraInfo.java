@@ -30,6 +30,8 @@ import java.util.Locale;
 public final class CameraInfo {
     public final String id;
     public final boolean front, flash, raw, zoomRatio, lockExposure;
+    private final float focalMm;
+    private final double sensorMm; // the active area's width
     public final int sensorTurn, sensorWidth, sensorHeight;
     public final int focusAreas, lightAreas;
     public final int evMin, evMax;
@@ -38,7 +40,7 @@ public final class CameraInfo {
     final List<Dim> photos, previews;
     final Dim rawSize;
     final int[][] fpsRanges;
-    private final int[] focusModes, stabilizeModes;
+    private final int[] focusModes, stabilizeModes, sharpenModes;
     private final StreamConfigurationMap map;
     private final List<Dim> videos;
     private final int level;
@@ -54,6 +56,11 @@ public final class CameraInfo {
         Rect active = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
         sensorWidth = active != null ? active.width() : 0;
         sensorHeight = active != null ? active.height() : 0;
+        float[] lenses = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+        focalMm = lenses != null && lenses.length > 0 ? lenses[0] : 0.0f;
+        android.util.SizeF mm = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+        Size whole = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE);
+        sensorMm = mm == null ? 0.0 : whole != null && whole.getWidth() > 0 && sensorWidth > 0 ? mm.getWidth() * (double)sensorWidth / whole.getWidth() : mm.getWidth();
         focusAreas = or(c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF), 0);
         lightAreas = or(c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE), 0);
         level = or(c.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL), -1);
@@ -63,6 +70,7 @@ public final class CameraInfo {
         evMax = ev != null ? ev.getUpper() : 0;
         evStep = step != null ? step.floatValue() : 0.0f;
         focusModes = or(c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES));
+        sharpenModes = or(c.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES));
         stabilizeModes = or(c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES));
 
         Range<Float> zoom = null;
@@ -85,6 +93,14 @@ public final class CameraInfo {
 
         map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
         photos = dims(map != null ? map.getOutputSizes(ImageFormat.JPEG) : null);
+        // the full size may be listed apart, if the camera can't take it many times a second (the
+        // Redmi 12C's 4080x3072)
+        if( map != null ) {
+            for(Dim d : dims(map.getHighResolutionOutputSizes(ImageFormat.JPEG))) {
+                if( !photos.contains(d) )
+                    photos.add(d);
+            }
+        }
         previews = dims(map != null ? map.getOutputSizes(SurfaceHolder.class) : null);
         videos = dims(map != null ? map.getOutputSizes(MediaCodec.class) : null);
         if( videos.isEmpty() && map != null )
@@ -172,6 +188,26 @@ public final class CameraInfo {
         }, failed);
     }
 
+    /** Sizes the camera can film at the full 30 frames a second. */
+    public List<Dim> fullRateSizes() {
+        ArrayList<Dim> list = new ArrayList<>();
+        for(Dim d : videos) {
+            if( Plan.fullRate(cameraFps(d)) )
+                list.add(d);
+        }
+        return list;
+    }
+
+    /** See Plan.focal(). */
+    public double focal(float zoom, double ratio) {
+        return Plan.focal(focalMm, sensorMm, sensorWidth, sensorHeight, zoom, ratio);
+    }
+
+    /** Whether the camera can be asked not to sharpen. */
+    boolean canTurnOffSharpening() {
+        return has(sharpenModes, CameraMetadata.EDGE_MODE_OFF);
+    }
+
     private double cameraFps(Dim size) {
         if( !videos.contains(size) )
             return 0;
@@ -228,6 +264,7 @@ public final class CameraInfo {
         sb.append(String.format(Locale.US, ", zoom %.1f-%.1f %s", zoomMin, zoomMax, zoomRatio ? "ratio" : "crop"));
         sb.append(String.format(Locale.US, ", ev %d..%d x %.2f", evMin, evMax, evStep));
         sb.append(", fps ").append(java.util.Arrays.deepToString(fpsRanges));
+        sb.append(String.format(Locale.US, ", lens %.2f mm on %.2f mm", focalMm, sensorMm)).append(", sharpening off ").append(canTurnOffSharpening() ? "yes" : "no");
         sb.append(", previews ").append(previews).append(", videos");
         for(Dim d : videos) {
             if( d.shortSide() >= 720 )

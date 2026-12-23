@@ -67,10 +67,10 @@ public class ElsFinishService extends Service {
     private volatile boolean stopping;
 
     /** Adds a saved video to the queue and starts the service. */
-    public static void enqueue(Context context, Uri uri, double focalNorm, double cropZoom) {
+    public static void enqueue(Context context, Uri uri, double focalNorm, double cropZoom, int sharpness) {
         if( uri == null )
             return;
-        String entry = String.format(Locale.US, "%s|%.4f|%.4f|0", uri.toString(), focalNorm, cropZoom);
+        String entry = String.format(Locale.US, "%s|%.4f|%.4f|0|%d", uri.toString(), focalNorm, cropZoom, sharpness);
         synchronized( queueLock ) {
             ArrayList<String> queue = readQueue(context);
             queue.add(entry);
@@ -327,7 +327,7 @@ public class ElsFinishService extends Service {
                         continue;
                     }
                     before = queue.get(0);
-                    entry = parts[0] + "|" + parts[1] + "|" + parts[2] + "|" + (attempts + 1);
+                    entry = parts[0] + "|" + parts[1] + "|" + parts[2] + "|" + (attempts + 1) + (parts.length > 4 ? "|" + parts[4] : "");
                     queue.set(0, entry);
                     writeQueue(this, queue);
                 }
@@ -554,6 +554,8 @@ public class ElsFinishService extends Service {
             }
             ElsFinisher finisher = new ElsFinisher(this, uri, focal, crop, rollingShutter, job, out);
             finisher.setNoiseCleaning(prefs.getBoolean(ElsFinisher.PREF_NR, true));
+            if( parts.length > 4 )
+                finisher.setSharpness(parseInt(parts[4]));
             finisher.setMotionBlur(prefs.getBoolean(ElsFinisher.PREF_BLUR, true));
             finisher.setMotionBlend(prefs.getBoolean(ElsMotionBlend.PREF, false));
             finisher.setSixty(sixty);

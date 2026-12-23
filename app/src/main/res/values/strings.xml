@@ -8,6 +8,36 @@
     <string name="cam_on">on</string>
     <string name="cam_off">off</string>
     <string name="cam_auto">automatic</string>
+    <string name="cam_els" translatable="false">ELS</string>
+    <string name="cam_els_off">Off</string>
+    <string name="cam_sharpness">Sharpness</string>
+    <string name="cam_sharp_none">none</string>
+    <string name="cam_sharp_soft">soft</string>
+    <string name="cam_sharp_natural">natural</string>
+    <string name="cam_sharp_very_soft">very soft sharpen</string>
+    <string name="cam_sharp_more">sharper</string>
+    <string name="cam_sharp_max">phone\'s maximum</string>
+    <string name="cam_sharp_needs_els">needs ELS on</string>
+    <string name="cam_stabilization">Stabilization</string>
+    <string name="cam_els_title">ELS stabilization</string>
+    <string name="cam_els_desc">Steady videos. The picture is cropped a little for it.</string>
+    <string name="cam_when_auto">Auto</string>
+    <string name="cam_style">How, while filming</string>
+    <string name="cam_style_standard">Standard</string>
+    <string name="cam_style_standard_desc">Takes out hand shake, keeps your movements.</string>
+    <string name="cam_style_walk">Walk</string>
+    <string name="cam_style_walk_desc">Smooths footsteps.</string>
+    <string name="cam_style_pan">Pan</string>
+    <string name="cam_style_pan_desc">Makes slow turns even.</string>
+    <string name="cam_style_steady">Super Steady</string>
+    <string name="cam_style_steady_desc">The smoothest, with a bigger crop.</string>
+    <string name="cam_style_lock">Lock on a point</string>
+    <string name="cam_style_lock_desc">While filming, tap what should stay in place.</string>
+    <string name="cam_style_auto">Automatic</string>
+    <string name="cam_style_auto_desc">Picks one of the first four as you film.</string>
+    <string name="cam_horizon_heading">Level</string>
+    <string name="cam_horizon">Keep the horizon level</string>
+    <string name="cam_horizon_desc">Up to a few degrees, while filming.</string>
     <string name="cam_zoom">Zoom %1$s</string>
     <string name="cam_zero" translatable="false">00:00</string>
     <string name="cam_locked">LOCKED</string>

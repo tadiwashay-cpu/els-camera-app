@@ -204,7 +204,8 @@ public class CameraController {
     private CountDownLatch stopAfterShot;
     // light, focus, zoom
     private int flash = FLASH_OFF;
-    private boolean torch;
+    private boolean torch, plainPicture;
+    private volatile long readoutNs;
     private float zoom = 1.0f;
     private int exposure;
     private MeteringRectangle[] focusArea, lightArea; // where the user touched, or null
@@ -324,6 +325,21 @@ public class CameraController {
             torch = on;
             repeat();
         });
+    }
+
+    /** Asks the camera not to sharpen videos: ELS does that, more gently. */
+    public void setPlainPicture(final boolean on) {
+        handler.post(() -> {
+            if( plainPicture == on )
+                return;
+            plainPicture = on;
+            repeat();
+        });
+    }
+
+    /** How long the sensor takes from the first to the last row, or 0. Any thread. */
+    public long getReadoutNs() {
+        return readoutNs;
     }
 
     private volatile float newZoom = 1.0f;
@@ -761,6 +777,8 @@ public class CameraController {
             b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new Range<>(fps[0], fps[1]));
         if( wanted.video && c.canTurnOffStabilization() )
             b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF); // ELS does that
+        if( wanted.video && plainPicture && c.canTurnOffSharpening() )
+            b.set(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_OFF);
         float z = Zoom.limit(zoom, c.zoomMin, c.zoomMax);
         if( c.zoomRatio && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R ) {
             b.set(CaptureRequest.CONTROL_ZOOM_RATIO, z);
@@ -844,6 +862,8 @@ public class CameraController {
             Long time = result.get(CaptureResult.SENSOR_TIMESTAMP);
             if( time != null )
                 meter.onFrame(time, -1);
+            Long readout = result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW);
+            readoutNs = readout != null ? readout : 0;
             if( !ready ) {
                 ready = true;
                 tries = 0;

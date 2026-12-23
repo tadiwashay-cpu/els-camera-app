@@ -1186,6 +1186,15 @@ public class ElsRenderer implements SurfaceTexture.OnFrameAvailableListener {
         }
     }
 
+    /** The softening and the texture sharpening for a level, for finishing after filming: as
+     *  applySharpness() does live with a camera that doesn't sharpen. {0, 0}: as filmed. */
+    public static float[] afterSharpness(int level) {
+        float[] params = new float[N_PARAMS];
+        if( level >= 0 && level < SHARPNESS_MAX )
+            applySharpness(params, level, true);
+        return new float[]{params[P_SOFTEN], params[P_SHARPEN]};
+    }
+
     /** The recording's frame rate (from the camera's settings). */
     public double getTargetFps() {
         return 1.0e9 / nominalIntervalNs;

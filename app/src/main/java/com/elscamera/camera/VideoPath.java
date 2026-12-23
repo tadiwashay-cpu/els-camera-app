@@ -3,8 +3,7 @@ package com.elscamera.camera;
 import android.view.Surface;
 
 /** The way of the frames from the camera to the video encoder. Plain video has nothing in
- *  between. Live ELS (build 2) puts ElsRenderer here: open() makes it with the encoder's
- *  surface, input() is its getInputSurface(), end() its flush() and release() its release(). */
+ *  between; live ELS has ElsPath. */
 public interface VideoPath {
     /** Makes the path for one recording. */
     interface Maker {
@@ -16,30 +15,24 @@ public interface VideoPath {
     /** Where the camera sends its frames. */
     Surface input();
 
-    /** Filming stops: pass on what is still held back. */
-    void end();
+    /** @param readoutNs How long the sensor takes from its first to its last row, 0 if not known.
+     *  @param heat      PowerManager's thermal status, or -1. */
+    default void eachSecond(long readoutNs, int heat) {
+    }
+
+    /** The user chose a point in the camera's picture, 0 to 1 from its top left. */
+    default void touch(float u, float v) {
+    }
+
+    /** Filming stops: pass on what is still held back. May take a while, and the encoder has to
+     *  go on taking frames meanwhile, so not on the encoder's thread. */
+    default void end() {
+    }
 
     /** The camera and the encoder don't use this any more. */
-    void release();
+    default void release() {
+    }
 
     /** Straight from the camera to the encoder. */
-    Maker PLAIN = new Maker() {
-        @Override
-        public VideoPath open(final Surface encoder, Dim size, int fps) {
-            return new VideoPath() {
-                @Override
-                public Surface input() {
-                    return encoder;
-                }
-
-                @Override
-                public void end() {
-                }
-
-                @Override
-                public void release() {
-                }
-            };
-        }
-    };
+    Maker PLAIN = (encoder, size, fps) -> () -> encoder;
 }

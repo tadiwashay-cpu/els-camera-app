@@ -12,6 +12,8 @@ import java.util.Set;
 final class Prefs {
     static final String VIDEO_SIZE = "preference_video_size", RAW = "preference_photo_mode_raw", GRID = "preference_els_camera_grid";
     static final String VIDEO_MODE = "preference_els_camera_video", FRONT = "preference_els_camera_front", FLASH = "preference_els_camera_flash";
+    /** Notifications were asked for: Android shows its question only twice anyway. */
+    static final String ASKED_NOTIFICATIONS = "els_camera_asked_notifications";
     private static final String FAILED = "els_camera_failed_sizes", FAILED_VERSION = "els_camera_failed_version";
 
     private Prefs() {

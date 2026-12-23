@@ -18,6 +18,7 @@ import android.os.SystemClock;
 import android.view.Surface;
 
 import com.elscamera.app.ElsDiagnostics;
+import com.elscamera.app.ElsFinishService;
 import com.elscamera.app.R;
 import com.elscamera.engine.ElsBitrate;
 import com.elscamera.engine.ElsFrameMeter;
@@ -99,6 +100,7 @@ public final class VideoRecorder implements SoundRecorder.Sink {
     private final boolean withSound;
     private final String name;
     private final VideoPath.Maker maker;
+    private Plan plan;
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final HandlerThread thread = new HandlerThread("ElsRecorder");
@@ -110,7 +112,7 @@ public final class VideoRecorder implements SoundRecorder.Sink {
     // recorder thread
     private MediaCodec encoder;
     private Surface encoderSurface;
-    private VideoPath path;
+    private volatile VideoPath path;
     private SoundRecorder sound;
     private final FrameClock clock = new FrameClock();
     private boolean settingsSent;
@@ -133,7 +135,8 @@ public final class VideoRecorder implements SoundRecorder.Sink {
     private boolean soundLost;
 
     /** @param turn How the video has to be turned to be upright (Turn.picture()). */
-    public VideoRecorder(Context context, String name, Dim size, int fps, int turn, boolean withSound, VideoPath.Maker maker, Listener listener) {
+    public VideoRecorder(Context context, String name, Dim size, int fps, int turn, boolean withSound, Plan plan, VideoPath.Maker maker, Listener listener) {
+        this.plan = plan;
         app = context.getApplicationContext();
         this.name = name;
         this.size = size;
@@ -165,6 +168,13 @@ public final class VideoRecorder implements SoundRecorder.Sink {
         cameraDone.countDown();
     }
 
+    /** The user chose a point (see VideoPath.touch()). Any thread. */
+    public void touch(float u, float v) {
+        VideoPath p = path;
+        if( p != null )
+            p.touch(u, v);
+    }
+
     /** Since the first frame, or 0. Any thread. */
     public long elapsedMs() {
         synchronized( queue ) {
@@ -193,13 +203,34 @@ public final class VideoRecorder implements SoundRecorder.Sink {
             current = this;
         }
         long start = SystemClock.elapsedRealtime();
+        // finishing another video would need the memory and the encoder
+        ElsFinishService.setRecording(app, true);
+        final IOException[] fileProblem = {null};
+        Thread files = new Thread(() -> { // meanwhile: both take a moment
+            try {
+                openFile();
+            }
+            catch(IOException e) {
+                fileProblem[0] = e;
+            }
+            catch(RuntimeException e) {
+                fileProblem[0] = new IOException(app.getString(R.string.rec_storage), e);
+            }
+        }, "ElsOpenFile");
         try {
             long space = freeSpace();
             if( space < SPACE_TO_START )
                 throw new IOException(app.getString(R.string.rec_no_space, space >> 20));
-            openEncoder();
-            path = maker.open(encoderSurface, size, fps);
-            openFile();
+            files.start();
+            try {
+                openEncoder();
+                openPath();
+            }
+            finally {
+                join(files);
+            }
+            if( fileProblem[0] != null )
+                throw fileProblem[0];
             ElsDiagnostics.setRecording(true);
             encoder.start();
         }
@@ -222,10 +253,41 @@ public final class VideoRecorder implements SoundRecorder.Sink {
             sound.start();
         }
         new Thread(this::writeAll, "ElsWriter").start();
+        ElsDiagnostics.event(plan.toString());
         ElsDiagnostics.event("recording " + name + ": " + size + " at " + fps + ", turn " + turn + ", sound " + withSound + ", ready after "
                 + (startedAt - start) + " ms, " + (freeSpace() >> 20) + " MB free");
         ElsDiagnostics.encoderInfo(MediaRecorder.VideoEncoder.H264, size.width, size.height, fps);
         main.post(() -> listener.surfaceReady(this, path.input()));
+    }
+
+    private static void join(Thread t) {
+        boolean interrupted = false;
+        while( t.isAlive() ) {
+            try {
+                t.join();
+            }
+            catch(InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if( interrupted )
+            Thread.currentThread().interrupt();
+    }
+
+    /** If ELS can't run live here, the video is filmed plain and stabilized afterwards. */
+    private void openPath() {
+        try {
+            path = maker.open(encoderSurface, size, fps);
+        }
+        catch(RuntimeException e) {
+            if( plan.way != Plan.Way.LIVE )
+                throw e;
+            ElsDiagnostics.error("ELS CAN'T RUN LIVE, this video is stabilized afterwards", e);
+            synchronized( this ) {
+                plan = plan.afterInstead(size);
+            }
+            path = VideoPath.PLAIN.open(encoderSurface, size, fps);
+        }
     }
 
     private void openEncoder() throws IOException {
@@ -279,7 +341,13 @@ public final class VideoRecorder implements SoundRecorder.Sink {
         synchronized( ownJournals ) {
             ownJournals.add(journal.getName());
         }
-        mp4 = new Mp4Writer(new Channel(file), journal, item.note(), size.width, size.height, turn, System.currentTimeMillis());
+        mp4 = new Mp4Writer(new Channel(file), journal, item.note() + "\n" + planNote(), size.width, size.height, turn, System.currentTimeMillis());
+    }
+
+    /** Written before it is known whether ELS runs live: a live plan that failed is only lost if
+     *  the app is closed during that recording too. */
+    private synchronized String planNote() {
+        return plan.note();
     }
 
     private static final class Channel implements Mp4Writer.Out {
@@ -479,8 +547,21 @@ public final class VideoRecorder implements SoundRecorder.Sink {
             return;
         if( sound != null )
             sound.finish();
+        // the path may still draw frames it held back, and the encoder only takes them while this
+        // thread goes on fetching the finished ones
+        new Thread(() -> {
+            try {
+                path.end();
+            }
+            catch(RuntimeException e) {
+                ElsDiagnostics.error("ending the video path", e);
+            }
+            handler.post(this::endEncoder);
+        }, "ElsPathEnd").start();
+    }
+
+    private void endEncoder() {
         try {
-            path.end();
             encoder.signalEndOfInputStream();
         }
         catch(RuntimeException e) {
@@ -578,7 +659,8 @@ public final class VideoRecorder implements SoundRecorder.Sink {
             heat = ((PowerManager)app.getSystemService(Context.POWER_SERVICE)).getCurrentThermalStatus();
         CameraController c = camera;
         SoundRecorder s = sound;
-        ElsDiagnostics.sample(String.format(Locale.US, "plain: out %.1f fps, camera %.1f, dropped %d (camera %d), %d frames, %d MB, queue %d KB, waits %d, sound %s, heat %d",
+        path.eachSecond(c != null ? c.getReadoutNs() : 0, heat);
+        ElsDiagnostics.sample(String.format(Locale.US, "file: out %.1f fps, camera %.1f, dropped %d (camera %d), %d frames, %d MB, queue %d KB, waits %d, sound %s, heat %d",
                 meter.getFps(), c != null ? c.getFps() : 0.0f, meter.getDroppedFrames(), c != null ? c.getDropped() : 0, mp4.frames(), mp4.bytes() >> 20,
                 waiting >> 10, waits, s != null ? s.level() : "off", heat));
     }
@@ -614,6 +696,8 @@ public final class VideoRecorder implements SoundRecorder.Sink {
         }
         if( !later && !journal.delete() )
             ElsDiagnostics.event("couldn't delete " + journal);
+        if( kept && plan.way == Plan.Way.AFTER && !Uri.EMPTY.equals(uri) )
+            ElsFinishService.enqueue(app, uri, plan.focal, plan.crop, plan.sharpness);
         report(uri);
         handler.post(this::close);
     }
@@ -680,11 +764,15 @@ public final class VideoRecorder implements SoundRecorder.Sink {
         if( encoderSurface != null )
             encoderSurface.release();
         ElsDiagnostics.setRecording(false);
+        boolean last;
         synchronized( turnLock ) {
-            if( current == this )
+            last = current == this;
+            if( last )
                 current = null;
             turnLock.notifyAll();
         }
+        if( last )
+            ElsFinishService.setRecording(app, false);
         thread.quitSafely();
     }
 
@@ -717,6 +805,10 @@ public final class VideoRecorder implements SoundRecorder.Sink {
                     if( us > 0 ) {
                         last = MediaFiles.publish(app, item);
                         ElsDiagnostics.event("RECOVERED " + item.name + ": " + us / 1000 + " ms");
+                        String[] lines = note.split("\n", -1);
+                        Plan plan = Plan.fromNote(lines.length > 4 ? lines[4] : null);
+                        if( plan != null && last != null )
+                            ElsFinishService.enqueue(app, last, plan.focal, plan.crop, plan.sharpness);
                     }
                     else {
                         ElsDiagnostics.event("nothing had been filmed in " + item.name);

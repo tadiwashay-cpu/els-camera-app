@@ -28,8 +28,10 @@ none of Open Camera's code.
 - `com.elscamera.camera`: the camera. `CameraController` (Camera2, one thread of its own),
   `VideoRecorder` (encoder, `SoundRecorder`, writer thread), `Mp4Writer` (our own, so a video
   survives the app being closed: `VideoRecorder.recoverAll()` at the next start), `PhotoSaver`
-  (JPEG, DNG), `MediaFiles` (gallery). `VideoPath` is where `ElsRenderer` goes in build 2.
-  Plain Java with tests: `Sizes`, `Turn`, `Zoom`, `ShutterSteps`, `ScreenLayout`, `FrameClock`,
+  (JPEG, DNG), `MediaFiles` (gallery). `Plan` decides per recording: ELS live, after or off,
+  and what the camera delivers. `ElsPath` puts `ElsRenderer` between camera and encoder; if it
+  can't start, the video is filmed plain and queued for `ElsFinishService`.
+  Plain Java with tests: `Plan`, `Sizes`, `Turn`, `Zoom`, `ShutterSteps`, `ScreenLayout`, `FrameClock`,
   `SoundClock`, `FileNames`, `Mp4Index`, `Avc`.
 - `com.elscamera.app`: the screen (`MainActivity`, `CameraLayout`, `PreviewOverlay`),
   `SettingsActivity`, finishing after filming (`ElsFinishService`, `ElsFinisher`), motion
@@ -81,17 +83,24 @@ everything in one go. Aim for 8 to 12 builds in total. Pushes don't build; start
 Redmi 12C (MediaTek, 2.9 GB, Android 14), the weakest target:
 - No gyroscope: motion is measured from the picture. Analysis takes 30-45 ms a frame.
 - 1920x1440 at 30 fps plain and 1080p with live ELS are fine. 2560x1440 gives about 26 fps.
-- Frame rate ranges: no fixed 24 fps; has 20-20. Photos up to 4080x3072, no 50 MP mode.
+- Frame rate ranges: no fixed 24 fps; has 20-20. Photos up to 4080x3072, no 50 MP mode. The
+  full size is only in getHighResolutionOutputSizes(); the normal list ends at 3264x2448.
+- Build 1's log (Dec 2026): 1920x1440 plain at a steady 29.6 fps, none dropped, 59 Mbps; RAW
+  saved in 0.4 s; filming began about 1.4 s after the press. Speed test: analysis 26.6 ms,
+  graphics 19.7 ms, so "weak": live up to 1080p, above that after filming.
 - AVC encoder up to 2560x1440, 168 Mbps stated; 70 Mbps is what works. HEVC not for 1440.
 - Android closes the app when frames take much over 72 MB, and closes it while finishing:
   finishing saves its progress and carries on.
 - No performance hints, no sustained performance mode.
 - Camera frames can carry a 90 degree turn in the SurfaceTexture matrix: respect it.
 - Bitmaps shown in views must be copies if their source can be recycled.
-Other testers: Redmi Pad, OPPO, Tecno, Huawei (no Google Play: AppGallery), Samsung.
+The owner now only has the Redmi 12C and a tablet to test on. Wanted later: OPPO, Tecno, Huawei
+(no Google Play: AppGallery), Samsung.
 
 ## Not proven on a phone yet (Dec 2026)
-All of build 1: written and simulated, never run on a phone.
+Build 1 ran on the Redmi 12C without errors. Its log doesn't show: flash, touch to focus, the
+front camera, long videos, a video cut off and recovered, leaving the app while filming.
+All of build 2: live ELS and finishing in the new app, sharpening in the finishing pass.
 Carrying on after being closed, 60 fps, 0.995x, motion blend, Signature colour, motion photos
 in Xiaomi's gallery, the phone check and its limits (24 ms analysis, 14 ms graphics).
 
