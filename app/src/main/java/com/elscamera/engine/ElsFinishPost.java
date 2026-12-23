@@ -1,6 +1,5 @@
 package com.elscamera.engine;
 
-import android.content.SharedPreferences;
 import android.opengl.GLES20;
 
 import java.nio.ByteBuffer;
@@ -17,7 +16,9 @@ import java.nio.FloatBuffer;
  */
 public class ElsFinishPost {
     /** ElsRenderer.AFTER_UNIFORMS for the light alone, colours as filmed. */
-    static final float[] NO_LOOK = {1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f};
+    public static final float[] NO_LOOK = {1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f};
+    /** Low contrast and colour. */
+    public static final float[] FLAT_LOOK = {ElsRenderer.FLAT_SAT, 0.0f, ElsRenderer.FLAT_CONTRAST, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f};
     private static final int LEVELS = ElsMotionBlend.LEVELS;
 
     private final int width, height;
@@ -40,17 +41,17 @@ public class ElsFinishPost {
 
     /**
      * @param tone The light engine's values for the video, or null for no light or colour.
-     * @param prefs For the Signature look, or null for the light alone.
+     * @param look  Values for ElsRenderer.AFTER_UNIFORMS, only used with tone.
      * @param crop How much the stabilized view is cropped.
      * @throws RuntimeException if this phone can't do it (e.g. not enough memory).
      */
-    public ElsFinishPost(int width, int height, boolean blend, boolean halfwayFrames, ElsToneTrack tone, SharedPreferences prefs, double crop) {
+    public ElsFinishPost(int width, int height, boolean blend, boolean halfwayFrames, ElsToneTrack tone, float[] look, double crop) {
         this.width = width;
         this.height = height;
         this.blend = blend;
         this.moves = blend || halfwayFrames;
         this.tone = tone;
-        this.look = tone == null ? null : prefs != null ? ElsRenderer.afterLookValues(prefs) : NO_LOOK;
+        this.look = look;
         this.gridScale = (float)(1.0 / crop);
         slots = moves ? 2 : 1;
         scene = new int[slots];

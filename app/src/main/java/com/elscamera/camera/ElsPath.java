@@ -41,6 +41,8 @@ public final class ElsPath implements VideoPath {
         float[] params = ElsRenderer.readParams(prefs, phoneSharpens ? ElsRenderer.MODE_OFF : ElsRenderer.MODE_DESHARPEN);
         if( !phoneSharpens )
             ElsRenderer.applySharpness(params, plan.sharpness, camera.canTurnOffSharpening());
+        if( prefs.getBoolean(ElsRenderer.PREF_FLAT, false) )
+            ElsRenderer.applyFlat(params);
         renderer = new ElsRenderer(encoder, params);
         boolean ok = false;
         try {

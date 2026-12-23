@@ -86,14 +86,17 @@ public class SettingsActivity extends Activity {
                         R.string.els_ui_when_live_desc, R.string.els_ui_finish_after_desc});
         section(R.string.cam_style);
         choice(ElsStabilizeMode.PREF, prefs.getString(ElsStabilizeMode.PREF, ElsStabilizeMode.PREF_DEFAULT),
-                new String[]{"standard", "walk", "pan", "super_steady", "lock", "auto"},
-                new int[]{R.string.cam_style_standard, R.string.cam_style_walk, R.string.cam_style_pan, R.string.cam_style_steady, R.string.cam_style_lock, R.string.cam_style_auto},
+                new String[]{"standard", "walk", "pan", "super_steady", "lock", "auto", "gimbal"},
+                new int[]{R.string.cam_style_standard, R.string.cam_style_walk, R.string.cam_style_pan, R.string.cam_style_steady, R.string.cam_style_lock, R.string.cam_style_auto, R.string.cam_style_gimbal},
                 new int[]{R.string.cam_style_standard_desc, R.string.cam_style_walk_desc, R.string.cam_style_pan_desc, R.string.cam_style_steady_desc,
-                        R.string.cam_style_lock_desc, R.string.cam_style_auto_desc});
+                        R.string.cam_style_lock_desc, R.string.cam_style_auto_desc, R.string.cam_style_gimbal_desc});
         section(R.string.cam_horizon_heading);
         toggle(R.string.cam_horizon, R.string.cam_horizon_desc, ElsRenderer.PREF_HORIZON, ElsRenderer.PREF_HORIZON_DEFAULT);
         section(R.string.cam_light_heading);
         toggle(R.string.cam_night, R.string.cam_night_desc, ElsRenderer.PREF_NIGHT, true);
+        section(R.string.cam_colour_sound);
+        toggle(R.string.cam_flat, R.string.cam_flat_desc, ElsRenderer.PREF_FLAT, false);
+        toggle(R.string.cam_wind, R.string.cam_wind_desc, Prefs.WIND, false);
         section(R.string.cam_finishing);
         row(getString(R.string.cam_looks), getString(R.string.cam_looks_desc), null, null);
         toggle(R.string.els_ui_finish_colour, R.string.els_ui_finish_colour_desc, ElsRenderer.PREF_AFTER_COLOUR, false);
@@ -110,6 +113,9 @@ public class SettingsActivity extends Activity {
         section(R.string.cam_screen);
         accents();
         toggle(R.string.cam_grid, 0, Prefs.GRID, true);
+        toggle(R.string.cam_histogram, R.string.cam_histogram_desc, Prefs.HISTOGRAM, false);
+        toggle(R.string.cam_zebra, R.string.cam_zebra_desc, Prefs.ZEBRA, false);
+        toggle(R.string.cam_peaking, R.string.cam_peaking_desc, Prefs.PEAKING, false);
         section(R.string.cam_help);
         row(getString(R.string.els_diagnostics), getString(R.string.cam_log_desc), null, () -> startActivity(new Intent(this, ElsDiagnosticsActivity.class)));
         row(getString(R.string.cam_privacy), getString(R.string.cam_privacy_desc), null, () ->

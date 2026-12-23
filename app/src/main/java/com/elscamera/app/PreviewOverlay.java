@@ -102,6 +102,38 @@ class PreviewOverlay extends View {
         });
     }
 
+    private float[] histogram;
+    private android.graphics.Bitmap marks;
+    private final android.graphics.Rect whole = new android.graphics.Rect();
+
+    /** What PreviewWatcher found; null for nothing. */
+    void setTools(float[] histogram, android.graphics.Bitmap marks) {
+        if( histogram == null && marks == null && this.histogram == null && this.marks == null )
+            return;
+        this.histogram = histogram;
+        this.marks = marks;
+        invalidate();
+    }
+
+    private void drawTools(Canvas c) {
+        if( marks != null ) {
+            whole.set(0, 0, getWidth(), getHeight());
+            c.drawBitmap(marks, null, whole, null);
+        }
+        if( histogram == null )
+            return;
+        float w = 96 * dp, h = 48 * dp, l = 12 * dp, t = 12 * dp;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0x80000000);
+        c.drawRoundRect(l, t, l + w, t + h, 6 * dp, 6 * dp, paint);
+        paint.setColor(0xd9ffffff);
+        float inside = 4 * dp, each = (w - 2 * inside) / histogram.length;
+        for(int i = 0; i < histogram.length; i++) {
+            float x = l + inside + i * each;
+            c.drawRect(x, t + h - inside - histogram[i] * (h - 2 * inside), x + each, t + h - inside, paint);
+        }
+    }
+
     private void touch(MotionEvent e, boolean hold) {
         if( getWidth() == 0 || getHeight() == 0 )
             return;
@@ -160,6 +192,7 @@ class PreviewOverlay extends View {
     @Override
     protected void onDraw(Canvas c) {
         float w = getWidth(), h = getHeight();
+        drawTools(c);
         if( grid ) {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(Math.max(1, dp * 0.75f));

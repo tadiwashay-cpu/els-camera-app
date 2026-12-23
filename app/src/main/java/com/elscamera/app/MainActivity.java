@@ -108,6 +108,15 @@ public class MainActivity extends Activity implements CameraController.Listener,
     private CameraInfo camera;
     private Dim previewSize, videoSize;
     private boolean video, front;
+    /** What kind of video, if video. */
+    private static final int NORMAL = 0, SLOW = 1, LAPSE = 2;
+    private int kind = NORMAL;
+    /** How much faster a time-lapse plays. */
+    private static final int[] FASTER = {5, 15, 30, 60, 120, 300};
+    private TextView slowName, lapseName;
+    private ImageView byHand;
+    private ManualPanel manualPanel;
+    private PreviewWatcher watcher;
     private int device, display; // how the phone and the screen are turned (see Turn)
     private int flashMode;
     private boolean torch;
@@ -176,6 +185,8 @@ public class MainActivity extends Activity implements CameraController.Listener,
         if( phoneCheck != null )
             phoneCheck.dismiss();
         sharpPanel.setVisibility(View.GONE);
+        manualPanel.setVisibility(View.GONE);
+        watcher.stop();
         closeCamera("the app was left"); // the surface goes next, and other apps may want the camera
         ready = false;
         cover();
@@ -190,6 +201,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         ((DisplayManager)getSystemService(Context.DISPLAY_SERVICE)).unregisterDisplayListener(displays);
         handler.removeCallbacksAndMessages(null);
         controller.destroy();
+        watcher.release();
         clicks.release();
     }
 
@@ -365,6 +377,9 @@ public class MainActivity extends Activity implements CameraController.Listener,
             zoom = 1.0f;
             buildZoom();
         }
+        manualPanel.use(camera, video ? 1000000000L / FPS : 0);
+        controller.setManual(manualPanel.get());
+        watcher.set(prefs.getBoolean(Prefs.HISTOGRAM, false), prefs.getBoolean(Prefs.ZEBRA, false), prefs.getBoolean(Prefs.PEAKING, false), accent);
         overlay.setGrid(prefs.getBoolean(Prefs.GRID, true));
         List<Dim> sizes = camera.videoSizes(Prefs.failedSizes(this, camera.id));
         videoSize = Sizes.pickVideo(sizes, Dim.parse(prefs.getString(Prefs.VIDEO_SIZE, null)));
@@ -383,7 +398,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         controller.setFlash(flashMode);
         controller.setTorch(torch && video);
         // 60 fps is made from 30
-        controller.setDarkAllowed(prefs.getBoolean(ElsRenderer.PREF_NIGHT, true) && !prefs.getBoolean(com.elscamera.engine.ElsMotionBlend.PREF_60, false));
+        controller.setDarkAllowed(kind == NORMAL && prefs.getBoolean(ElsRenderer.PREF_NIGHT, true) && !prefs.getBoolean(com.elscamera.engine.ElsMotionBlend.PREF_60, false));
         controller.setPlainPicture(sharpness() < ElsRenderer.SHARPNESS_MAX);
         overlay.clear();
         ready = false;
@@ -484,6 +499,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         if( !resumed )
             return;
         ready = true;
+        watch();
         message.setVisibility(View.GONE);
         cover.animate().alpha(0.0f).setDuration(120).start();
         show();
@@ -583,6 +599,21 @@ public class MainActivity extends Activity implements CameraController.Listener,
         controller.takePhoto(names.photo(new Date()), pictureTurn());
     }
 
+    /** Less often while filming: that comes first. */
+    private void watch() {
+        watcher.stop();
+        watcher.start(recorder != null ? 400 : 100);
+    }
+
+    private int faster() {
+        int f = prefs.getInt(Prefs.LAPSE, 30);
+        for(int v : FASTER) {
+            if( v == f )
+                return f;
+        }
+        return 30;
+    }
+
     private int pictureTurn() {
         return Turn.picture(camera.sensorTurn, device, camera.front);
     }
@@ -590,8 +621,8 @@ public class MainActivity extends Activity implements CameraController.Listener,
     private void startRecording() {
         if( !ready || videoSize == null )
             return;
-        boolean sound = may(Manifest.permission.RECORD_AUDIO);
-        if( !sound )
+        boolean sound = kind != LAPSE && may(Manifest.permission.RECORD_AUDIO);
+        if( !sound && kind != LAPSE )
             say(getString(R.string.cam_no_sound));
         stopping = quiet = false;
         sharpPanel.setVisibility(View.GONE);
@@ -600,6 +631,10 @@ public class MainActivity extends Activity implements CameraController.Listener,
         recorder = new VideoRecorder(this, names.video(new Date()), videoSize, fps, pictureTurn(), sound, plan,
                 plan.way == Plan.Way.LIVE ? ElsPath.maker(getApplicationContext(), plan, camera, mode) : VideoPath.PLAIN, this);
         recorder.setCamera(controller);
+        long every = kind == LAPSE ? faster() * 1000L / FPS : 0;
+        recorder.setLapse(every);
+        controller.setLapse(every);
+        recorder.setLessWind(prefs.getBoolean(Prefs.WIND, false));
         recorder.start();
         overlay.setKeep(true);
         if( plan.way == Plan.Way.LIVE && videoSize.pixels() >= prefs.getLong(ElsPhoneCheck.PREF_LIVE_SLOW_PIXELS, Long.MAX_VALUE) )
@@ -617,13 +652,21 @@ public class MainActivity extends Activity implements CameraController.Listener,
 
     /** How a recording started now would be stabilized. */
     private Plan plan(ElsStabilizeMode mode) {
+        double focal = camera.focal(zoom, videoSize.ratio());
+        String gimbal = mode.id == ElsStabilizeMode.GIMBAL && elsOn() ? Plan.GIMBAL : "";
+        if( kind == SLOW )
+            return Plan.special(videoSize, elsOn(), focal, sharpness(), Plan.SLOW + gimbal);
+        if( kind == LAPSE )
+            return elsOn() ? Plan.special(videoSize, true, focal, sharpness(), Plan.LAPSE + Plan.GIMBAL) : new Plan(Plan.Way.OFF, videoSize, 1.0, focal, sharpness());
+        if( !gimbal.isEmpty() )
+            return Plan.special(videoSize, true, focal, sharpness(), gimbal);
         Plan.Phone phone = new Plan.Phone();
         phone.weak = ElsPhoneCheck.isWeak(this);
         phone.frameMemory = ElsFrameMemory.budget(this);
         phone.frames = Math.max(2, (int)Math.round(fps * mode.lookaheadSeconds)) + ElsFrameMemory.TRANSIT_SLOTS;
         phone.slowCapturePixels = prefs.getLong(ElsRenderer.PREF_SLOW_CAPTURE_PIXELS, Long.MAX_VALUE);
         return Plan.choose(elsOn(), ElsPhoneCheck.after(this, videoSize.pixels()), videoSize, camera.fullRateSizes(), phone, mode.cropZoom, mode.cropZoomSameSize,
-                camera.focal(zoom, videoSize.ratio()), sharpness());
+                focal, sharpness());
     }
 
     private void switchEls() {
@@ -641,6 +684,13 @@ public class MainActivity extends Activity implements CameraController.Listener,
         if( recorder != null )
             return;
         sharpPanel.setVisibility(sharpPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+        manualPanel.setVisibility(View.GONE);
+        show();
+    }
+
+    private void switchManual() {
+        manualPanel.setVisibility(manualPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+        sharpPanel.setVisibility(View.GONE);
         show();
     }
 
@@ -809,13 +859,14 @@ public class MainActivity extends Activity implements CameraController.Listener,
         return recorder != null || photoBusy;
     }
 
-    private void setVideo(boolean on) {
-        if( on == video || busy() )
+    private void setMode(boolean on, int kind) {
+        if( (on == video && kind == this.kind) || busy() )
             return;
         video = on;
+        this.kind = kind;
         torch = false;
         prefs.edit().putBoolean(Prefs.VIDEO_MODE, on).apply();
-        ElsDiagnostics.event("switch to " + (on ? "video" : "photo"));
+        ElsDiagnostics.event("switch to " + (!on ? "photo" : kind == SLOW ? "slow motion" : kind == LAPSE ? "time-lapse" : "video"));
         apply();
         show();
     }
@@ -848,6 +899,14 @@ public class MainActivity extends Activity implements CameraController.Listener,
     private void nextSize() {
         if( busy() || !video || camera == null || videoSize == null )
             return;
+        if( kind == LAPSE ) {
+            int i = 0;
+            while( FASTER[i] != faster() )
+                i++;
+            prefs.edit().putInt(Prefs.LAPSE, FASTER[(i + 1) % FASTER.length]).apply();
+            show();
+            return;
+        }
         List<Dim> sizes = camera.videoSizes(Prefs.failedSizes(this, camera.id));
         if( sizes.size() < 2 )
             return;
@@ -1004,13 +1063,13 @@ public class MainActivity extends Activity implements CameraController.Listener,
         return b;
     }
 
-    private TextView modeName(int name, boolean isVideo) {
+    private TextView modeName(int name, boolean isVideo, int kind) {
         TextView v = text(13, Color.WHITE, true);
         v.setText(name);
         v.setLetterSpacing(0.06f);
         v.setPadding(px(12), 0, px(12), 0);
         v.setShadowLayer(px(3), 0, 0, 0x90000000);
-        v.setOnClickListener(w -> setVideo(isVideo));
+        v.setOnClickListener(w -> setMode(isVideo, kind));
         return v;
     }
 
@@ -1045,6 +1104,10 @@ public class MainActivity extends Activity implements CameraController.Listener,
         els.setOnClickListener(v -> switchEls());
         sharp = icon(R.drawable.ic_sharpness, R.string.cam_sharpness, 0x26ffffff, this::switchSharpness);
         LinearLayout right = new LinearLayout(this);
+        byHand = icon(R.drawable.ic_manual, R.string.cam_by_hand, 0x26ffffff, this::switchManual);
+        LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(px(44), px(44));
+        first.rightMargin = px(8);
+        right.addView(byHand, first);
         right.addView(sharp, new LinearLayout.LayoutParams(px(44), px(44)));
         motionButton = icon(R.drawable.ic_motion, R.string.els_ui_motion_photo, 0x26ffffff, this::switchMotion);
         right.addView(motionButton, new LinearLayout.LayoutParams(px(44), px(44)));
@@ -1123,12 +1186,26 @@ public class MainActivity extends Activity implements CameraController.Listener,
         progress.addView(finishAbout);
         finishPanel = progress;
 
-        LinearLayout modes = new LinearLayout(this);
-        modes.setGravity(Gravity.CENTER);
-        videoName = modeName(R.string.cam_video, true);
-        photoName = modeName(R.string.cam_photo, false);
-        modes.addView(videoName, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        modes.addView(photoName, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        ModeRow modes = new ModeRow(this);
+        lapseName = modeName(R.string.cam_lapse, true, LAPSE);
+        slowName = modeName(R.string.cam_slow, true, SLOW);
+        videoName = modeName(R.string.cam_video, true, NORMAL);
+        photoName = modeName(R.string.cam_photo, false, NORMAL);
+        for(View v : new View[]{lapseName, slowName, videoName, photoName})
+            modes.addView(v);
+        manualPanel = new ManualPanel(this, accent, new ManualPanel.Host() {
+            @Override
+            public void changed(com.elscamera.camera.Manual m) {
+                controller.setManual(m);
+                byHand.setColorFilter(m.isAuto() ? Color.WHITE : accent);
+            }
+
+            @Override
+            public long[] exposure() {
+                return controller.getExposure();
+            }
+        });
+        watcher = new PreviewWatcher(preview, overlay);
 
         gallery = new ImageView(this);
         gallery.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -1177,6 +1254,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         root.sharpness = sharpPanel;
         root.finishing = finishPanel;
         root.right = right;
+        root.manual = manualPanel;
         root.modes = modes;
         root.gallery = gallery;
         root.shutter = shutter;
@@ -1184,7 +1262,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         root.label = label;
         root.zoom = zoomRow;
         root.panel = panel;
-        for(View v : new View[]{preview, cover, overlay, message, flash, els, timer, right, modes, gallery, shutter, flip, label, zoomRow, finishPanel, sharpPanel, panel})
+        for(View v : new View[]{preview, cover, overlay, message, flash, els, timer, right, modes, gallery, shutter, flip, label, zoomRow, finishPanel, sharpPanel, manualPanel, panel})
             root.addView(v);
     }
 
@@ -1218,7 +1296,9 @@ public class MainActivity extends Activity implements CameraController.Listener,
 
         @Override
         public void swipe(int way) {
-            setVideo(way < 0);
+            // in the order of their names
+            int now = !video ? 3 : kind == NORMAL ? 2 : kind == SLOW ? 1 : 0, next = Math.max(0, Math.min(3, now + way));
+            setMode(next != 3, next == 0 ? LAPSE : next == 1 ? SLOW : NORMAL);
         }
     };
 
@@ -1296,7 +1376,8 @@ public class MainActivity extends Activity implements CameraController.Listener,
         shutter.setContentDescription(getString(!video ? R.string.cam_take : on ? R.string.cam_stop : R.string.cam_start));
         timer.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
         els.setVisibility(video && !filming ? View.VISIBLE : View.INVISIBLE);
-        String way = getString(!elsOn() ? R.string.cam_els_off : videoSize != null && ElsPhoneCheck.after(this, videoSize.pixels()) ? R.string.els_ui_when_after : R.string.els_ui_when_live);
+        boolean always = kind != NORMAL || ElsStabilizeMode.fromPref(prefs.getString(ElsStabilizeMode.PREF, ElsStabilizeMode.PREF_DEFAULT)) == ElsStabilizeMode.GIMBAL;
+        String way = getString(!elsOn() ? R.string.cam_els_off : always || videoSize != null && ElsPhoneCheck.after(this, videoSize.pixels()) ? R.string.els_ui_when_after : R.string.els_ui_when_live);
         android.text.SpannableString words = new android.text.SpannableString(getString(R.string.cam_els) + "  " + way);
         words.setSpan(new android.text.style.ForegroundColorSpan(0xb3ffffff), getString(R.string.cam_els).length(), words.length(), 0);
         els.setText(words);
@@ -1324,11 +1405,18 @@ public class MainActivity extends Activity implements CameraController.Listener,
         raw.setContentDescription(getString(R.string.cam_raw) + " " + getString(rawOn ? R.string.cam_on : R.string.cam_off));
         label.setVisibility(video && videoSize != null ? View.VISIBLE : View.GONE);
         if( videoSize != null )
-            label.setText(Sizes.label(videoSize, fps));
-        videoName.setTextColor(video ? accent : 0xb3ffffff);
+            label.setText(kind == LAPSE ? faster() + "\u00d7 \u00b7 " + Sizes.label(videoSize, FPS) : kind == SLOW ? "\u00bd\u00d7 \u00b7 " + Sizes.label(videoSize, FPS) : Sizes.label(videoSize, fps));
+        videoName.setTextColor(video && kind == NORMAL ? accent : 0xb3ffffff);
+        slowName.setTextColor(video && kind == SLOW ? accent : 0xb3ffffff);
+        lapseName.setTextColor(video && kind == LAPSE ? accent : 0xb3ffffff);
+        byHand.setVisibility(ManualPanel.useful(camera) ? View.VISIBLE : View.GONE);
+        byHand.setBackground(shape(manualPanel.getVisibility() == View.VISIBLE ? 0x59ffffff : 0x26ffffff, px(26)));
+        byHand.setColorFilter(manualPanel.get().isAuto() ? Color.WHITE : accent);
         photoName.setTextColor(video ? 0xb3ffffff : accent);
         int others = filming ? View.INVISIBLE : View.VISIBLE;
         videoName.setVisibility(others);
+        slowName.setVisibility(others);
+        lapseName.setVisibility(others);
         photoName.setVisibility(others);
         gallery.setVisibility(others);
         more.setVisibility(others);
@@ -1343,6 +1431,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         views.add(raw);
         views.add(sharp);
         views.add(motionButton);
+        views.add(byHand);
         views.add(more);
         views.add(gallery);
         views.add(flip);

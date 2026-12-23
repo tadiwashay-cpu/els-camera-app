@@ -107,6 +107,27 @@ public class ElsOfflinePathTest {
     }
 
     @Test
+    public void gimbalIsCalmerAndFits() {
+        int n = 600;
+        double[][] rv = handheld(n, 0.0008, 0.0, 1);
+        for(int k = 0; k < n; k++)
+            rv[k][1] += 0.02 * Math.sin(2 * Math.PI * k / 90.0); // a slow sway, once in 3 seconds
+        double[][] m = motions(rv);
+        ElsWarp warp = new ElsWarp(1920, 1080, 0.8, 1.33);
+        double[] left = new double[2];
+        for(int calm = 0; calm < 2; calm++) {
+            ElsOfflinePath path = new ElsOfflinePath(warp, m, FPS, calm == 1);
+            double[][] steady = virtual(chain(m), path);
+            for(int k = 200; k < 400; k++)
+                left[calm] = Math.max(left[calm], ElsMath.angle(ElsMath.mul(ElsMath.conj(steady[300]), steady[k])));
+            for(int k = 0; k < n; k++)
+                assertTrue("frame " + k + " doesn't fit", warp.fitFraction(path.correction(k), path.rate(k)) > 0.98);
+        }
+        System.out.println("sway left: normal " + left[0] + ", gimbal " + left[1]);
+        assertTrue("sway left: normal " + left[0] + ", gimbal " + left[1], left[1] < 0.5 * left[0]);
+    }
+
+    @Test
     public void bigShakeEasesAndStillFits() {
         int n = 600;
         double[][] m = motions(handheld(n, 0.004, 0.0, 2));

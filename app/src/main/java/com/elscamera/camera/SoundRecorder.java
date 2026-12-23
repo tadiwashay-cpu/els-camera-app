@@ -38,9 +38,12 @@ final class SoundRecorder extends Thread {
     private MediaCodec encoder;
     private int rate, channels;
     private boolean ended;
+    private final boolean lessWind;
 
-    SoundRecorder(Sink sink) {
+    /** @param lessWind See WindFilter. */
+    SoundRecorder(Sink sink, boolean lessWind) {
         super("ElsSound");
+        this.lessWind = lessWind;
         this.sink = sink;
     }
 
@@ -137,6 +140,7 @@ final class SoundRecorder extends Thread {
         long bufferUs = mic.getBufferSizeInFrames() * 1000000L / rate;
         boolean trusted = true;
         String problem = null;
+        WindFilter wind = lessWind ? new WindFilter(rate, channels) : null;
         while( !stopping ) {
             int n = mic.read(block, 0, block.length);
             if( n < 0 ) {
@@ -170,6 +174,8 @@ final class SoundRecorder extends Thread {
                 encode(silence, part, clock.stamp(part, -1));
                 missing -= part;
             }
+            if( wind != null )
+                wind.apply(block, samples);
             encode(block, samples, clock.stamp(samples, at));
             if( blocks++ % 50 == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ) {
                 android.media.AudioRecordingConfiguration c = mic.getActiveRecordingConfiguration();

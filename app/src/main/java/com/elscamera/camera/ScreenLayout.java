@@ -75,7 +75,7 @@ public class ScreenLayout {
         }
         int l = (int)Math.round((left - w) / 2), t = bar + (int)Math.round((height - bar - h) / 2);
         preview = new int[]{l, t, l + (int)Math.round(w), t + (int)Math.round(h)};
-        modes = new int[]{left, 0, width, px(52, dp)};
+        modes = new int[]{left, 0, width, px(80, dp)}; // two rows of names
         int from = modes[3], middle = (from + height) / 2, x = left + side / 2;
         int big = Math.min(px(78, dp), (height - from) / 3), little = Math.min(px(52, dp), (height - from) / 4);
         int away = Math.min(big / 2 + little / 2 + px(36, dp), (height - from) / 2 - little / 2);

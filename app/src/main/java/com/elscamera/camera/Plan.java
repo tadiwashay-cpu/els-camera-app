@@ -27,7 +27,18 @@ public final class Plan {
     /** 0 to 10. */
     public final int sharpness;
 
+    /** What else to do when finishing: any of these joined, or empty. */
+    public final String extra;
+    public static final String SLOW = "slow", LAPSE = "lapse", GIMBAL = "gimbal";
+    /** The gimbal style needs more room for its corrections. */
+    public static final double GIMBAL_CROP = 1.33;
+
     public Plan(Way way, Dim capture, double crop, double focal, int sharpness) {
+        this(way, capture, crop, focal, sharpness, "");
+    }
+
+    public Plan(Way way, Dim capture, double crop, double focal, int sharpness, String extra) {
+        this.extra = extra;
         this.way = way;
         this.capture = capture;
         this.crop = crop;
@@ -37,7 +48,12 @@ public final class Plan {
 
     /** The same recording, stabilized afterwards: when doing it live didn't work out. */
     public Plan afterInstead(Dim size) {
-        return new Plan(Way.AFTER, size, AFTER_CROP, focal, sharpness);
+        return new Plan(Way.AFTER, size, extra.contains(GIMBAL) ? GIMBAL_CROP : AFTER_CROP, focal, sharpness, extra);
+    }
+
+    /** Finished afterwards in a special way. @param steady Whether to stabilize it too. */
+    public static Plan special(Dim size, boolean steady, double focal, int sharpness, String extra) {
+        return new Plan(Way.AFTER, size, !steady ? 1.0 : extra.contains(GIMBAL) ? GIMBAL_CROP : AFTER_CROP, focal, sharpness, extra);
     }
 
     /** What a phone can do, for choose(). */
@@ -99,7 +115,7 @@ public final class Plan {
 
     /** For the journal of a recording, so a video that was cut off is still finished. */
     public String note() {
-        return String.format(Locale.US, "%s|%.4f|%.4f|%d", way, focal, crop, sharpness);
+        return String.format(Locale.US, "%s|%.4f|%.4f|%d|%s", way, focal, crop, sharpness, extra);
     }
 
     /** Null if there is none, or it wasn't to be finished afterwards. */
@@ -108,7 +124,7 @@ public final class Plan {
         if( p.length < 4 || !p[0].equals(Way.AFTER.name()) )
             return null;
         try {
-            return new Plan(Way.AFTER, null, Double.parseDouble(p[2]), Double.parseDouble(p[1]), Integer.parseInt(p[3]));
+            return new Plan(Way.AFTER, null, Double.parseDouble(p[2]), Double.parseDouble(p[1]), Integer.parseInt(p[3]), p.length > 4 ? p[4] : "");
         }
         catch(NumberFormatException e) {
             return null;
@@ -117,6 +133,6 @@ public final class Plan {
 
     @Override
     public String toString() {
-        return String.format(Locale.US, "ELS %s, camera writes %s, crop %.2f, focal %.3f, sharpness %d", way, capture, crop, focal, sharpness);
+        return String.format(Locale.US, "ELS %s, camera writes %s, crop %.2f, focal %.3f, sharpness %d%s", way, capture, crop, focal, sharpness, extra.isEmpty() ? "" : ", " + extra);
     }
 }

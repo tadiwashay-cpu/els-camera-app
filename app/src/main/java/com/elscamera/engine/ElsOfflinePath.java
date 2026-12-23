@@ -25,6 +25,8 @@ public class ElsOfflinePath {
 
     // smoothing strengths, as Gaussian widths in seconds: strong, medium, light
     static final double[] LEVEL_SECONDS = {0.8, 0.35, 0.09};
+    /** For the gimbal style: calmer, so it needs a bigger crop. */
+    static final double[] CALM_SECONDS = {1.8, 0.8, 0.35, 0.09};
     private static final double LEVEL_RAMP_SECONDS = 0.5; // to move one level
     private static final double FRACTION_RAMP_SECONDS = 0.3; // to go from no correction to all
 
@@ -44,6 +46,12 @@ public class ElsOfflinePath {
      * @param fps     Frame rate, for the smoothing widths.
      */
     public ElsOfflinePath(ElsWarp warp, double[][] motions, double fps) {
+        this(warp, motions, fps, false);
+    }
+
+    /** @param calm The gimbal style: slow, even movements only. */
+    public ElsOfflinePath(ElsWarp warp, double[][] motions, double fps, boolean calm) {
+        double[] seconds = calm ? CALM_SECONDS : LEVEL_SECONDS;
         this.warp = warp;
         this.n = motions.length;
         if( fps <= 1.0 || fps > 240.0 )
@@ -73,10 +81,10 @@ public class ElsOfflinePath {
         }
 
         // the three strengths
-        int levels = LEVEL_SECONDS.length;
+        int levels = seconds.length;
         double[][][] level = new double[levels][][];
         for(int l = 0; l < levels; l++)
-            level[l] = smoothed(LEVEL_SECONDS[l] * fps);
+            level[l] = smoothed(seconds[l] * fps);
 
         // 1. the strongest blend that fits, per frame (0 = strong, levels - 1 = light)
         double[] need = new double[n];

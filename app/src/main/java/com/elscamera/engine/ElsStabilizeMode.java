@@ -17,12 +17,14 @@ public class ElsStabilizeMode {
     /** Picks Standard, Walk, Pan or Extra steady as it goes, from the measured motion (see
      *  ElsAutoMode). Starts with Standard's smoothing. */
     public static final int AUTO = 5;
-    public static final int COUNT = 6;
+    /** Always made after filming, with ElsOfflinePath's calm path. */
+    public static final int GIMBAL = 6;
+    public static final int COUNT = 7;
 
     public static final String PREF = "preference_els_stabilize_mode";
     public static final String PREF_DEFAULT = "standard";
-    private static final String[] PREF_VALUES = {"standard", "walk", "pan", "super_steady", "lock", "auto"};
-    private static final String[] NAMES = {"Standard", "Walk", "Pan", "Extra steady", "Lock on point", "Auto"};
+    private static final String[] PREF_VALUES = {"standard", "walk", "pan", "super_steady", "lock", "auto", "gimbal"};
+    private static final String[] NAMES = {"Standard", "Walk", "Pan", "Extra steady", "Lock on point", "Auto", "Gimbal"};
 
     public final int id;
     /** How far ahead (and back) the smoothing looks, in seconds. Longer needs more stored frames. */
@@ -60,6 +62,9 @@ public class ElsStabilizeMode {
                 // as smooth as the margin allows, with a bigger crop for more margin (1.33x of
                 // 2560 is still 1925 pixels wide, more than 1080p)
                 return new ElsStabilizeMode(SUPER_STEADY, 0.5, 0.2, 0.2, 0.2, 1.33, 1.2, 0.0);
+            case GIMBAL:
+                // the smoothing is only used if it has to run live after all
+                return new ElsStabilizeMode(GIMBAL, 0.5, 0.2, 0.2, 0.2, 1.33, 1.33, 0.0);
             case LOCK:
                 // keep a chosen point (tap the screen while recording) where it is in the picture,
                 // following it smoothly if it moves; like Extra steady until a point is chosen

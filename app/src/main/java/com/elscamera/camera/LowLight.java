@@ -8,8 +8,9 @@ public final class LowLight {
     /** The light collected, as exposure time times gain (gain 100 as in ISO): at 1/30 s, a gain
      *  of 1200 or more is a dark room, of 600 or less isn't. */
     private static final double DARK = 1200.0 / 30, LIGHT = 600.0 / 30;
-    /** Dark only counts if the exposure is about as long as the frame rate allows. */
-    private static final long LONG_NS = 28000000L;
+    /** Dark only counts if the exposure is long: some phones keep to 1/60 or 1/50 s
+     *  for lamps (the 12C never got dark with a limit of 28 ms). */
+    private static final long LONG_NS = 14000000L;
     private static final long LAST_MS = 700;
 
     private boolean dark;

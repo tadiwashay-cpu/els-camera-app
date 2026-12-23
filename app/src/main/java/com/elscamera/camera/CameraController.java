@@ -262,6 +262,7 @@ public class CameraController {
             zoom = newZoom = 1.0f;
             smaller = 0;
             rawBroken = motionBroken = false;
+            manual = Manual.AUTO; // the other camera has other values
             lowLight.reset();
             main.post(() -> listener.frameRate(setup.fps));
         }
@@ -352,6 +353,49 @@ public class CameraController {
         });
     }
 
+    private volatile Manual manual = Manual.AUTO;
+    private volatile long autoTimeNs;
+    private volatile int autoIso;
+    private long lapseMs, lapseNext;
+    private int lapseShots;
+    private long previewSince = -1;
+
+    public void setManual(final Manual m) {
+        manual = m;
+        handler.post(this::repeat);
+    }
+
+    /** The exposure in use now: {ISO, nanoseconds}, or null. Any thread. */
+    public long[] getExposure() {
+        return autoIso > 0 && autoTimeNs > 0 ? new long[]{autoIso, autoTimeNs} : null;
+    }
+
+    /** From the next startVideo() on, films only a frame every so many milliseconds. 0: all. */
+    public void setLapse(final long everyMs) {
+        handler.post(() -> lapseMs = everyMs);
+    }
+
+    private final Runnable lapse = new Runnable() {
+        @Override
+        public void run() {
+            handler.removeCallbacks(this);
+            if( session == null || videoTarget == null || lapseMs <= 0 )
+                return;
+            try {
+                CaptureRequest.Builder b = previewRequest();
+                b.addTarget(videoTarget);
+                session.capture(b.build(), null, handler);
+            }
+            catch(CameraAccessException | RuntimeException e) {
+                ElsDiagnostics.error("time-lapse frame", e); // the next one may work
+            }
+            // the first few at once: encoders hold back some frames before they give any
+            long now = SystemClock.uptimeMillis();
+            lapseNext = ++lapseShots <= 4 ? now + 120 : Math.max(now, lapseNext + lapseMs);
+            handler.postAtTime(this, lapseNext);
+        }
+    };
+
     private volatile Object[] light;
     private final LowLight lowLight = new LowLight();
     private boolean darkAllowed;
@@ -383,7 +427,7 @@ public class CameraController {
 
     /** Only between recordings: a video keeps its frame rate. */
     private void watchLight(CaptureResult result) {
-        if( !darkAllowed || wanted == null || !wanted.video || videoTarget != null || Sizes.darkRange(wanted.camera.fpsRanges) == null )
+        if( manual.isExposed() || !darkAllowed || wanted == null || !wanted.video || videoTarget != null || Sizes.darkRange(wanted.camera.fpsRanges) == null )
             return;
         if( lowLight.add(result.get(CaptureResult.SENSOR_EXPOSURE_TIME), result.get(CaptureResult.SENSOR_SENSITIVITY),
                 result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST), SystemClock.elapsedRealtime()) ) {
@@ -455,7 +499,7 @@ public class CameraController {
             if( c.lightAreas > 0 )
                 lightArea = area(Zoom.area(shown, p[0], p[1], 0.18f));
             lockWhenSharp = lock && c.lockExposure;
-            if( c.canFocusOnTouch() ) {
+            if( c.canFocusOnTouch() && manual.focus == null ) {
                 focusArea = area(Zoom.area(shown, p[0], p[1], 0.12f));
                 repeat();
                 trigger(CameraMetadata.CONTROL_AF_TRIGGER_CANCEL, CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE);
@@ -465,7 +509,7 @@ public class CameraController {
             else {
                 locked = false;
                 repeat();
-                focusOver(true, "this camera can't focus, light only");
+                focusOver(true, "light only: the focus is set by hand, or this camera has none");
             }
             ElsDiagnostics.event(String.format(java.util.Locale.US, "touch at %.2f, %.2f: sensor %.2f, %.2f%s", x, y, p[0], p[1], lock ? ", lock" : ""));
         });
@@ -497,8 +541,8 @@ public class CameraController {
             }
             CameraInfo c = wanted.camera;
             int afMode = c.focusMode(false, focusArea != null);
-            boolean focus = afMode != CameraMetadata.CONTROL_AF_MODE_OFF && focusArea == null;
-            boolean measures = c.flash && c.measuresForFlash();
+            boolean focus = afMode != CameraMetadata.CONTROL_AF_MODE_OFF && focusArea == null && manual.focus == null;
+            boolean measures = !manual.isExposed() && c.flash && c.measuresForFlash();
             shot = new Shot(c, name, turn, rawReader != null, new ShutterSteps(focus, measures && flash == FLASH_ON, measures && flash == FLASH_AUTO));
             ElsDiagnostics.event("photo " + name + ": turn " + turn + ", " + jpegReader.size + (shot.raw ? " and raw" : "")
                     + ", flash " + flash + ", zoom " + zoom + ", focus state " + afState + ", light state " + aeState);
@@ -787,6 +831,9 @@ public class CameraController {
                         videoGone();
                     meter.reset();
                     repeat();
+                    lapseShots = 0;
+                    if( film && lapseMs > 0 )
+                        lapse.run();
                 }
 
                 @Override
@@ -867,6 +914,7 @@ public class CameraController {
             b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF); // ELS does that
         if( wanted.video && plainPicture && c.canTurnOffSharpening() )
             b.set(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_OFF);
+        byHand(b, c, still);
         float z = Zoom.limit(zoom, c.zoomMin, c.zoomMax);
         if( c.zoomRatio && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R ) {
             b.set(CaptureRequest.CONTROL_ZOOM_RATIO, z);
@@ -878,10 +926,32 @@ public class CameraController {
         return b;
     }
 
+    /** What the user has set. */
+    private void byHand(CaptureRequest.Builder b, CameraInfo c, boolean still) {
+        Manual m = manual;
+        if( m.isExposed() && c.canExpose ) {
+            long frame = 1000000000L / Math.max(1, wanted.fps), time = Math.max(c.timeMin, Math.min(c.timeMax, m.exposureNs));
+            if( wanted.video )
+                time = Math.min(time, frame); // or the video would have fewer frames
+            b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF);
+            b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, time);
+            b.set(CaptureRequest.SENSOR_SENSITIVITY, Math.max(c.isoMin, Math.min(c.isoMax, m.iso)));
+            b.set(CaptureRequest.SENSOR_FRAME_DURATION, Math.max(frame, time));
+            if( still )
+                b.set(CaptureRequest.FLASH_MODE, c.flash && flash == FLASH_ON ? CameraMetadata.FLASH_MODE_SINGLE : CameraMetadata.FLASH_MODE_OFF);
+        }
+        if( m.focus != null && c.canFocus ) {
+            b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF);
+            b.set(CaptureRequest.LENS_FOCUS_DISTANCE, Math.max(0.0f, Math.min(c.nearest, m.focus)));
+        }
+        if( m.white != 0 )
+            b.set(CaptureRequest.CONTROL_AWB_MODE, m.white);
+    }
+
     private CaptureRequest.Builder previewRequest() throws CameraAccessException {
         CaptureRequest.Builder b = request(wanted.video ? CameraDevice.TEMPLATE_RECORD : CameraDevice.TEMPLATE_PREVIEW);
         b.addTarget(previewSurface);
-        if( videoTarget != null )
+        if( videoTarget != null && lapseMs <= 0 )
             b.addTarget(videoTarget);
         if( motion != null )
             b.addTarget(motion.getSurface());
@@ -955,12 +1025,21 @@ public class CameraController {
             if( result.getFrameNumber() % 10 == 0 || light == null )
                 light = new Object[]{result.get(CaptureResult.SENSOR_EXPOSURE_TIME), result.get(CaptureResult.SENSOR_SENSITIVITY),
                         result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST), aeState, exposure};
+            Long exposed = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+            Integer iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
+            autoTimeNs = exposed != null ? exposed : 0;
+            autoIso = iso != null ? iso : 0;
+            if( previewSince > 0 && SystemClock.elapsedRealtime() - previewSince > 1500 ) {
+                previewSince = -1;
+                ElsDiagnostics.event("light in the preview: " + getLight());
+            }
             watchLight(result);
             Long readout = result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW);
             readoutNs = readout != null ? readout : 0;
             if( !ready ) {
                 ready = true;
                 tries = 0;
+                previewSince = SystemClock.elapsedRealtime();
                 ElsDiagnostics.event("preview is running");
                 main.post(listener::cameraReady);
             }

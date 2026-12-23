@@ -116,6 +116,8 @@ public final class VideoRecorder implements SoundRecorder.Sink {
     private SoundRecorder sound;
     private final FrameClock clock = new FrameClock();
     private boolean settingsSent;
+    private long lapseMs, lapseStart, lapseFrames;
+    private boolean lessWind;
     private boolean started;
 
     // writer thread
@@ -147,6 +149,16 @@ public final class VideoRecorder implements SoundRecorder.Sink {
         this.listener = listener;
         thread.start();
         handler = new Handler(thread.getLooper());
+    }
+
+    /** Before start(): a time-lapse, with one frame every so many milliseconds. */
+    public void setLapse(long everyMs) {
+        lapseMs = everyMs;
+    }
+
+    /** Before start(). */
+    public void setLessWind(boolean on) {
+        lessWind = on;
     }
 
     /** For the log's camera frame rate. */
@@ -249,7 +261,7 @@ public final class VideoRecorder implements SoundRecorder.Sink {
         startedAt = SystemClock.elapsedRealtime();
         if( withSound ) {
             soundOver = false;
-            sound = new SoundRecorder(this);
+            sound = new SoundRecorder(this, lessWind);
             sound.start();
         }
         new Thread(this::writeAll, "ElsWriter").start();
@@ -307,6 +319,8 @@ public final class VideoRecorder implements SoundRecorder.Sink {
             f.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
             f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
             f.setInteger(MediaFormat.KEY_PRIORITY, 0); // real time
+            if( lapseMs > 0 && attempt == 0 )
+                f.setFloat(MediaFormat.KEY_CAPTURE_RATE, 1000.0f / lapseMs); // so it doesn't spend minutes' worth of data on each frame
             if( attempt == 0 )
                 f.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh);
             MediaCodec c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
@@ -456,8 +470,15 @@ public final class VideoRecorder implements SoundRecorder.Sink {
         add(new Packet(Mp4Writer.VIDEO, config, 0, true, true, 0, 0));
     }
 
+    /** Every frame is shown for as long as any other. */
+    private long lapseTime(long nowUs) {
+        if( lapseFrames == 0 )
+            lapseStart = nowUs;
+        return lapseStart + lapseFrames++ * 1000000L / fps;
+    }
+
     private void frame(byte[] data, MediaCodec.BufferInfo info) {
-        long nano = System.nanoTime() / 1000, us = clock.toNano(info.presentationTimeUs, nano, SystemClock.elapsedRealtimeNanos() / 1000);
+        long nano = System.nanoTime() / 1000, us = lapseMs > 0 ? lapseTime(nano) : clock.toNano(info.presentationTimeUs, nano, SystemClock.elapsedRealtimeNanos() / 1000);
         meter.onFrame(us * 1000, -1);
         boolean first;
         synchronized( queue ) {
@@ -642,7 +663,7 @@ public final class VideoRecorder implements SoundRecorder.Sink {
 
     private boolean waitingForFirst(long now) {
         synchronized( queue ) {
-            return firstFrameAt < 0 && !stopping && now - startedAt > FIRST_FRAME_MS;
+            return firstFrameAt < 0 && !stopping && now - startedAt > FIRST_FRAME_MS + 4 * lapseMs;
         }
     }
 
@@ -697,7 +718,7 @@ public final class VideoRecorder implements SoundRecorder.Sink {
         if( !later && !journal.delete() )
             ElsDiagnostics.event("couldn't delete " + journal);
         if( kept && plan.way == Plan.Way.AFTER && !Uri.EMPTY.equals(uri) )
-            ElsFinishService.enqueue(app, uri, plan.focal, plan.crop, plan.sharpness);
+            ElsFinishService.enqueue(app, uri, plan.focal, plan.crop, plan.sharpness, plan.extra);
         report(uri);
         handler.post(this::close);
     }
@@ -808,7 +829,7 @@ public final class VideoRecorder implements SoundRecorder.Sink {
                         String[] lines = note.split("\n", -1);
                         Plan plan = Plan.fromNote(lines.length > 4 ? lines[4] : null);
                         if( plan != null && last != null )
-                            ElsFinishService.enqueue(app, last, plan.focal, plan.crop, plan.sharpness);
+                            ElsFinishService.enqueue(app, last, plan.focal, plan.crop, plan.sharpness, plan.extra);
                     }
                     else {
                         ElsDiagnostics.event("nothing had been filmed in " + item.name);

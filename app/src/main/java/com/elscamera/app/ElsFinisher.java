@@ -85,7 +85,7 @@ public class ElsFinisher {
     /** Preferences: noise cleaning and motion blur in the after-pass. */
     public static final String PREF_NR = "preference_els_finish_nr";
     public static final String PREF_BLUR = "preference_els_finish_blur";
-    private static final double SHUTTER = 0.4; // frames of motion blur (a 144 degree shutter)
+    private static final double SHUTTER = 0.2; // frames of motion blur, on top of the camera's own (more showed as ghosts)
     private static final int MAX_BLUR_SAMPLES = 8;
     private static final double BLUR_STEP_PX = 1.5; // one draw per this much blur
 
@@ -112,7 +112,7 @@ public class ElsFinisher {
     private float soften, sharpen; // 0: as filmed
     private boolean motionBlend = false; // experimental optical-flow blur (ElsMotionBlend)
     private SharedPreferences colourPrefs; // set for the light and colour engine
-    private boolean brightenDark;
+    private boolean brightenDark, calm, flat;
     private ElsToneTrack toneTrack; // measured in pass 1, with colour on
     private boolean sixty = false; // a new frame halfway between every two
     private double speed = 1.0;
@@ -263,6 +263,21 @@ public class ElsFinisher {
         sixty = on;
     }
 
+    /** Half speed: with setSixty(true) the video keeps its frame rate. */
+    public void setHalfSpeed() {
+        speed = 0.5;
+    }
+
+    /** The calmest path (see ElsOfflinePath). */
+    public void setCalm(boolean on) {
+        calm = on;
+    }
+
+    /** Low contrast and colour, for colouring the video elsewhere. */
+    public void setFlat(boolean on) {
+        flat = on;
+    }
+
     /** Slows the video and its sound to 99.5%, with the pitch dropping as on a tape. */
     public void setSlow(boolean on) {
         speed = on ? SLOW : 1.0;
@@ -293,6 +308,8 @@ public class ElsFinisher {
                         colourPrefs.getBoolean(ElsRenderer.PREF_LOCAL_TONE, ElsRenderer.PREF_LOCAL_TONE_DEFAULT));
             else if( brightenDark )
                 toneTrack = ElsToneTrack.forDark();
+            if( flat && toneTrack == null )
+                toneTrack = new ElsToneTrack(false, false); // changes nothing, but the colours are made there
             // pass 1: measure
             ArrayList<double[]> motions = new ArrayList<>();
             int lost = analyse(motions, times, progress);
@@ -317,7 +334,8 @@ public class ElsFinisher {
                 toneTrack.finish(fps);
             if( toneTrack != null && colourPrefs == null ) {
                 if( toneTrack.isNeutral() ) {
-                    toneTrack = null; // nothing dark in it
+                    if( !flat )
+                        toneTrack = null; // nothing dark in it
                 }
                 else {
                     float[] s = toneTrack.strongest();
@@ -337,7 +355,7 @@ public class ElsFinisher {
             if( rollingShutter )
                 warp.setReadoutFraction(0.5);
             double[][] m = motions.toArray(new double[0][]);
-            ElsOfflinePath path = new ElsOfflinePath(warp, m, fps);
+            ElsOfflinePath path = new ElsOfflinePath(warp, m, fps, calm);
 
             // pass 2: draw and encode
             try {
@@ -778,11 +796,11 @@ public class ElsFinisher {
     }
 
     private String inputKey() {
-        return "1|" + input + "|" + inputSize() + "|" + width + "x" + height;
+        return "2|" + input + "|" + inputSize() + "|" + width + "x" + height;
     }
 
     private int analyse(ArrayList<double[]> motions, ArrayList<Long> times, Progress progress) throws IOException {
-        String key = inputKey() + "|" + focalNorm + "|" + (toneTrack == null ? "-" : colourPrefs == null ? "dark"
+        String key = inputKey() + "|" + focalNorm + "|" + (toneTrack == null ? "-" : colourPrefs == null ? "dark" + brightenDark
                 : colourPrefs.getBoolean(ElsRenderer.PREF_ADAPTIVE_LIGHT, ElsRenderer.PREF_ADAPTIVE_LIGHT_DEFAULT)
                 + "," + colourPrefs.getBoolean(ElsRenderer.PREF_LOCAL_TONE, ElsRenderer.PREF_LOCAL_TONE_DEFAULT));
         try( ElsRecordFile file = new ElsRecordFile(new File(jobDir, MEASURE_FILE), key) ) {
@@ -959,7 +977,10 @@ public class ElsFinisher {
                 // slowing only the picture would put the sound out of step
                 Log.e(TAG, "couldn't slow the sound: " + e);
                 notes += ", not slowed (sound: " + e.getMessage() + ")";
-                speed = 1.0;
+                if( speed == 0.5 )
+                    audioTrackIndex = -1; // slow motion without sound is still slow motion
+                else
+                    speed = 1.0;
                 return;
             }
             finally {
@@ -991,7 +1012,7 @@ public class ElsFinisher {
 
     private Kept openKept() throws IOException {
         SharedPreferences p = colourPrefs;
-        String key = inputKey() + "|" + focalNorm + "|" + cropZoom + "|" + rollingShutter + noiseCleaning + motionBlur + motionBlend + sixty + speed + "|" + soften + "|" + sharpen;
+        String key = inputKey() + "|" + focalNorm + "|" + cropZoom + "|" + rollingShutter + noiseCleaning + motionBlur + motionBlend + sixty + speed + calm + "|" + soften + "|" + sharpen;
         if( p != null ) {
             StringBuilder look = new StringBuilder();
             for(float v : ElsRenderer.afterLookValues(p))
@@ -999,7 +1020,7 @@ public class ElsFinisher {
             key += look;
         }
         else if( toneTrack != null ) {
-            key += "|dark";
+            key += "|dark" + flat;
         }
         final Kept kept = new Kept();
         kept.file = new ElsRecordFile(new File(jobDir, VIDEO_FILE), key);
@@ -1319,7 +1340,8 @@ public class ElsFinisher {
         // with less memory than hoped: first without the motion blend, then 60 fps, then without any
         while( motionBlend || sixty || toneTrack != null ) {
             try {
-                post = new ElsFinishPost(width, height, motionBlend, sixty, toneTrack, colourPrefs, cropZoom);
+                post = new ElsFinishPost(width, height, motionBlend, sixty, toneTrack,
+                        colourPrefs != null ? ElsRenderer.afterLookValues(colourPrefs) : flat ? ElsFinishPost.FLAT_LOOK : ElsFinishPost.NO_LOOK, cropZoom);
                 postNote = (motionBlend ? "blend " : "") + (sixty ? "60 fps " : "") + (toneTrack == null ? "" : colourPrefs != null ? "colour" : "light");
                 return;
             }
@@ -1412,22 +1434,29 @@ public class ElsFinisher {
                 "uniform float uSoften;\n" +
                 "uniform float uSharpen;\n" +
                 ElsSharpen.FUNCTION +
-                "float agree(vec3 c, vec3 o) {\n" +
+                "// the average brightness of the pixels around: see ElsTemporalNr.patchWeight()\n" +
+                "float patchCur() { return (" + patch("sCur", "vTex") + ") * 0.25; }\n" +
+                "float patchPrev() { return (" + patch("sPrev", "vPrev") + ") * 0.25; }\n" +
+                "float patchNext() { return (" + patch("sNext", "vNext") + ") * 0.25; }\n" +
+                "float agree(vec3 c, vec3 o, float pc, float po) {\n" +
                 "    vec3 e = abs(c - o);\n" +
-                "    return " + ElsTemporalNr.MAX_BLEND + " * (1.0 - smoothstep(" + ElsTemporalNr.LOW + ", " + ElsTemporalNr.HIGH + ", max(e.r, max(e.g, e.b))));\n" +
+                "    float k = mix(" + ElsTemporalNr.DARK_SHARE + ", 1.0, clamp(pc / " + ElsTemporalNr.FULL_FROM + ", 0.0, 1.0));\n" +
+                "    return " + ElsTemporalNr.MAX_BLEND + " * (1.0 - smoothstep(" + ElsTemporalNr.PATCH_LOW + " * k, " + ElsTemporalNr.PATCH_HIGH + " * k, abs(pc - po)))\n" +
+                "            * (1.0 - smoothstep(" + ElsTemporalNr.LOW + ", " + ElsTemporalNr.HIGH + ", max(e.r, max(e.g, e.b))));\n" +
                 "}\n" +
                 "void main() {\n" +
                 "    vec3 c = " + read("sCur", "vTex") + ";\n" +
                 "    vec3 sum = c;\n" +
                 "    float w = 1.0;\n" +
+                "    float pc = uPrevOn + uNextOn > 0.5 ? patchCur() : 0.0;\n" +
                 "    if (uPrevOn > 0.5) {\n" +
                 "        vec3 p = " + read("sPrev", "vPrev") + ";\n" +
-                "        float a = agree(c, p);\n" +
+                "        float a = agree(c, p, pc, patchPrev());\n" +
                 "        sum += a * p; w += a;\n" +
                 "    }\n" +
                 "    if (uNextOn > 0.5) {\n" +
                 "        vec3 n = " + read("sNext", "vNext") + ";\n" +
-                "        float a = agree(c, n);\n" +
+                "        float a = agree(c, n, pc, patchNext());\n" +
                 "        sum += a * n; w += a;\n" +
                 "    }\n" +
                 "    c = sum / w;\n" +
@@ -1443,6 +1472,15 @@ public class ElsFinisher {
                 "    }\n" +
                 "    gl_FragColor = vec4(clamp(c, 0.0, 1.0), uAlpha);\n" +
                 "}\n";
+        }
+
+        private String patch(String sampler, String at) {
+            StringBuilder sb = new StringBuilder();
+            for(String way : new String[]{"vec2(1.5, 0.5)", "vec2(-0.5, 1.5)", "vec2(-1.5, -0.5)", "vec2(0.5, -1.5)"}) {
+                String read = "texture2D(" + sampler + ", " + at + " + uTexel * " + way + ")";
+                sb.append(sb.length() > 0 ? " + " : "").append(compact ? read + ".r" : "dot(" + read + ".rgb, vec3(0.299, 0.587, 0.114))");
+            }
+            return sb.toString();
         }
 
         private String grey(String at) {

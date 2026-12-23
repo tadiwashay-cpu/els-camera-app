@@ -10,7 +10,7 @@ import com.elscamera.camera.ScreenLayout;
  *  status bar, camera hole and navigation bar. */
 class CameraLayout extends ViewGroup {
     View preview, cover, overlay, message; // on the preview
-    View sharpness, finishing; // over the preview's lower part
+    View sharpness, finishing, manual; // over the preview's lower part
     View flash, els, timer, right, modes, gallery, shutter, flip, label, zoom, panel;
     /** The preview's width divided by its height, as seen on the screen. */
     private double aspect = 0.75;
@@ -68,6 +68,7 @@ class CameraLayout extends ViewGroup {
         int box = Math.min(inside - Math.round(32 * getResources().getDisplayMetrics().density), Math.round(360 * getResources().getDisplayMetrics().density));
         own(sharpness, box, h);
         own(finishing, box, h);
+        own(manual, box, h);
         exactly(panel, w, h);
     }
 
@@ -98,7 +99,9 @@ class CameraLayout extends ViewGroup {
         int middle = (p.top[1] + p.top[3]) / 2 + edge / 4;
         put(flash, edge, middle - flash.getMeasuredHeight() / 2);
         put(timer, p.top[2] / 2 - timer.getMeasuredWidth() / 2, middle - timer.getMeasuredHeight() / 2);
-        put(els, p.top[2] / 2 - els.getMeasuredWidth() / 2, middle - els.getMeasuredHeight() / 2);
+        // in the middle, or beside the flash if the buttons on the right need the room
+        int elsAt = p.top[2] / 2 - els.getMeasuredWidth() / 2, most = p.top[2] - edge - right.getMeasuredWidth() - edge / 2 - els.getMeasuredWidth();
+        put(els, Math.max(edge + flash.getMeasuredWidth(), Math.min(elsAt, most)), middle - els.getMeasuredHeight() / 2);
         put(right, p.top[2] - edge - right.getMeasuredWidth(), middle - right.getMeasuredHeight() / 2);
         put(modes, p.modes);
         put(gallery, p.gallery);
@@ -109,6 +112,7 @@ class CameraLayout extends ViewGroup {
         put(zoom, x - zoom.getMeasuredWidth() / 2, above);
         above -= edge * 3 / 4;
         put(sharpness, x - sharpness.getMeasuredWidth() / 2, above - sharpness.getMeasuredHeight());
+        put(manual, x - manual.getMeasuredWidth() / 2, above - manual.getMeasuredHeight());
         // the slider is only there for a moment: it may cover the progress
         put(finishing, x - finishing.getMeasuredWidth() / 2, above - finishing.getMeasuredHeight());
         panel.layout(0, 0, r - l, b - t);

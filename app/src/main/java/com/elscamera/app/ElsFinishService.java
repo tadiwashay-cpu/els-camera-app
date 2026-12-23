@@ -19,6 +19,7 @@ import android.os.SystemClock;
 import android.preference.PreferenceManager;
 import android.util.Log;
 
+import com.elscamera.camera.Plan;
 import com.elscamera.engine.ElsMotionBlend;
 import com.elscamera.engine.ElsRenderer;
 
@@ -67,10 +68,10 @@ public class ElsFinishService extends Service {
     private volatile boolean stopping;
 
     /** Adds a saved video to the queue and starts the service. */
-    public static void enqueue(Context context, Uri uri, double focalNorm, double cropZoom, int sharpness) {
+    public static void enqueue(Context context, Uri uri, double focalNorm, double cropZoom, int sharpness, String extra) {
         if( uri == null )
             return;
-        String entry = String.format(Locale.US, "%s|%.4f|%.4f|0|%d", uri.toString(), focalNorm, cropZoom, sharpness);
+        String entry = String.format(Locale.US, "%s|%.4f|%.4f|0|%d|%s", uri.toString(), focalNorm, cropZoom, sharpness, extra);
         synchronized( queueLock ) {
             ArrayList<String> queue = readQueue(context);
             queue.add(entry);
@@ -346,7 +347,7 @@ public class ElsFinishService extends Service {
                         continue;
                     }
                     before = queue.get(0);
-                    entry = parts[0] + "|" + parts[1] + "|" + parts[2] + "|" + (attempts + 1) + (parts.length > 4 ? "|" + parts[4] : "");
+                    entry = parts[0] + "|" + parts[1] + "|" + parts[2] + "|" + (attempts + 1) + (parts.length > 4 ? "|" + parts[4] : "") + (parts.length > 5 ? "|" + parts[5] : "");
                     queue.set(0, entry);
                     writeQueue(this, queue);
                 }
@@ -561,7 +562,9 @@ public class ElsFinishService extends Service {
         long start = System.currentTimeMillis();
         try {
             long size = sizeOf(uri);
-            boolean sixty = prefs.getBoolean(ElsMotionBlend.PREF_60, false);
+            String extra = parts.length > 5 ? parts[5] : ""; // see Plan.extra
+            boolean slow = extra.contains(Plan.SLOW), lapse = extra.contains(Plan.LAPSE);
+            boolean sixty = slow || (!lapse && prefs.getBoolean(ElsMotionBlend.PREF_60, false));
             File job = jobDir(parts[0]);
             if( !job.isDirectory() && !job.mkdirs() )
                 throw new IOException("can't make " + job);
@@ -572,13 +575,18 @@ public class ElsFinishService extends Service {
                 return false;
             }
             ElsFinisher finisher = new ElsFinisher(this, uri, focal, crop, rollingShutter, job, out);
-            finisher.setNoiseCleaning(prefs.getBoolean(ElsFinisher.PREF_NR, true));
+            finisher.setNoiseCleaning(!lapse && prefs.getBoolean(ElsFinisher.PREF_NR, true)); // a time-lapse's frames are too different
+            finisher.setCalm(lapse || extra.contains(Plan.GIMBAL));
+            finisher.setFlat(prefs.getBoolean(ElsRenderer.PREF_FLAT, false));
             if( parts.length > 4 )
                 finisher.setSharpness(parseInt(parts[4]));
-            finisher.setMotionBlur(prefs.getBoolean(ElsFinisher.PREF_BLUR, true));
-            finisher.setMotionBlend(prefs.getBoolean(ElsMotionBlend.PREF, false));
+            finisher.setMotionBlur(!lapse && !slow && prefs.getBoolean(ElsFinisher.PREF_BLUR, true));
+            finisher.setMotionBlend(!lapse && !slow && prefs.getBoolean(ElsMotionBlend.PREF, false));
             finisher.setSixty(sixty);
-            finisher.setSlow(prefs.getBoolean(ElsFinisher.PREF_SLOW, false));
+            if( slow )
+                finisher.setHalfSpeed();
+            else
+                finisher.setSlow(!lapse && prefs.getBoolean(ElsFinisher.PREF_SLOW, false));
             // not on top of a look already in the video
             if( !ElsRenderer.COLOUR_LOOKS && prefs.getBoolean(ElsRenderer.PREF_AFTER_COLOUR, false) )
                 finisher.setColour(prefs);

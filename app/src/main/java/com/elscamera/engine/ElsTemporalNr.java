@@ -20,6 +20,18 @@ public class ElsTemporalNr {
     public static final float MAX_BLEND = 0.5f;
     /** Differences (largest of R, G, B, 0-1) up to LOW count as noise; from HIGH as movement. */
     public static final float LOW = 0.03f, HIGH = 0.09f;
+    /** When finishing: as LOW and HIGH, but for the average of a small patch, where noise mostly
+     *  cancels out and movement doesn't. In a dark place a moving thing differs less from what is
+     *  behind it, and brightening makes what is left of it visible: so less is taken for noise
+     *  there (DARK_SHARE of it at black, all from FULL_FROM up). */
+    public static final float PATCH_LOW = 0.012f, PATCH_HIGH = 0.045f, DARK_SHARE = 0.35f, FULL_FROM = 0.25f;
+
+    /** The share a neighbouring frame gets when finishing, as the shader in ElsFinisher.
+     *  @param d The patches' difference in brightness. @param y The patch's brightness. */
+    public static float patchWeight(float d, float y) {
+        float k = DARK_SHARE + (1.0f - DARK_SHARE) * Math.min(1.0f, Math.max(0.0f, y / FULL_FROM));
+        return MAX_BLEND * (1.0f - smoothstep(PATCH_LOW * k, PATCH_HIGH * k, d));
+    }
 
     private static float smoothstep(float a, float b, float x) {
         float t = Math.max(0.0f, Math.min(1.0f, (x - a) / (b - a)));

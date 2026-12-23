@@ -1297,6 +1297,15 @@ public class ElsRenderer implements SurfaceTexture.OnFrameAvailableListener {
         this.skinSky = skin_sky;
     }
 
+    /** Preference: flat colours, for colouring a video elsewhere. */
+    public static final String PREF_FLAT = "preference_els_flat";
+    static final float FLAT_SAT = 0.8f, FLAT_CONTRAST = 0.78f;
+
+    public static void applyFlat(float[] params) {
+        params[P_SAT] *= FLAT_SAT;
+        params[P_CONTRAST] *= FLAT_CONTRAST;
+    }
+
     /** Brightens dark scenes and leaves others as filmed. Call before recording starts. */
     public void setBrightenDark(boolean on) {
         tone.setDarkOnly(on);

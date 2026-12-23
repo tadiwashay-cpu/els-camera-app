@@ -44,6 +44,12 @@ public final class CameraInfo {
     private final StreamConfigurationMap map;
     private final List<Dim> videos;
     private final int level;
+    public final int isoMin, isoMax;
+    public final long timeMin, timeMax;
+    /** The nearest focus, as one over metres; 0 if the lens doesn't move. */
+    public final float nearest;
+    public final boolean canExpose, canFocus;
+    private final int[] whites;
 
     private CameraInfo(String id, CameraCharacteristics c) {
         this.id = id;
@@ -72,6 +78,17 @@ public final class CameraInfo {
         focusModes = or(c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES));
         sharpenModes = or(c.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES));
         stabilizeModes = or(c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES));
+
+        Range<Integer> iso = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+        Range<Long> time = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+        isoMin = iso != null ? iso.getLower() : 0;
+        isoMax = iso != null ? iso.getUpper() : 0;
+        timeMin = time != null ? time.getLower() : 0;
+        timeMax = time != null ? time.getUpper() : 0;
+        canExpose = isoMax > isoMin && timeMax > timeMin && has(or(c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)), CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR);
+        nearest = or(c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE));
+        canFocus = nearest > 0 && has(focusModes, CameraMetadata.CONTROL_AF_MODE_OFF);
+        whites = or(c.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES));
 
         Range<Float> zoom = null;
         try {
@@ -118,6 +135,10 @@ public final class CameraInfo {
 
     private static int or(Integer v, int otherwise) {
         return v != null ? v : otherwise;
+    }
+
+    private static float or(Float v) {
+        return v != null ? v : 0.0f;
     }
 
     private static int[] or(int[] v) {
@@ -241,6 +262,18 @@ public final class CameraInfo {
         return level != CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY;
     }
 
+    /** The kinds of light the user can choose from, automatic (0) first. */
+    public int[] whiteModes() {
+        int n = 1;
+        int[] list = new int[5];
+        for(int m : new int[]{CameraMetadata.CONTROL_AWB_MODE_INCANDESCENT, CameraMetadata.CONTROL_AWB_MODE_FLUORESCENT, CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT,
+                CameraMetadata.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT}) {
+            if( has(whites, m) )
+                list[n++] = m;
+        }
+        return java.util.Arrays.copyOf(list, n);
+    }
+
     boolean canTurnOffStabilization() {
         return has(stabilizeModes, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF);
     }
@@ -265,6 +298,14 @@ public final class CameraInfo {
         sb.append(String.format(Locale.US, ", ev %d..%d x %.2f", evMin, evMax, evStep));
         sb.append(", fps ").append(java.util.Arrays.deepToString(fpsRanges));
         sb.append(String.format(Locale.US, ", lens %.2f mm on %.2f mm", focalMm, sensorMm)).append(", sharpening off ").append(canTurnOffSharpening() ? "yes" : "no");
+        sb.append(", iso ").append(isoMin).append("-").append(isoMax).append(", exposure ").append(timeMin / 1000).append("-").append(timeMax / 1000).append(" us, by hand ").append(canExpose ? "yes" : "no");
+        sb.append(", nearest focus ").append(nearest).append(", white ").append(java.util.Arrays.toString(whites));
+        try {
+            sb.append(", high speed ").append(map != null ? java.util.Arrays.toString(map.getHighSpeedVideoSizes()) : "?").append(" ").append(map != null ? java.util.Arrays.toString(map.getHighSpeedVideoFpsRanges()) : "");
+        }
+        catch(RuntimeException e) {
+            sb.append(", high speed not known");
+        }
         sb.append(", previews ").append(previews).append(", videos");
         for(Dim d : videos) {
             if( d.shortSide() >= 720 )

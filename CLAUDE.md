@@ -38,6 +38,11 @@ none of Open Camera's code.
   photos, the log (`ElsDiagnostics`), the phone check's dialog.
 - Looks only the finishing can make (Signature colour, blend, 60 fps, 0.995x) make Auto finish
   after filming: `ElsPhoneCheck.looksOn()`. Motion photos and RAW exclude each other.
+- Modes (build 6): LAPSE (`VideoRecorder.setLapse`: single captures, frames stamped 1/30 s
+  apart, finished with the calm path), SLOW (half speed: the finishing makes the frames between),
+  VIDEO, PHOTO. `Plan.extra` carries slow, lapse and gimbal to the finishing. By hand:
+  `Manual`, `ManualPanel`. `PreviewWatcher` copies the preview (PixelCopy) for `PictureTools`
+  (histogram, zebras, peaking). `WindFilter`. Flat colours: `ElsRenderer.PREF_FLAT`.
 - `design/mockups`: the approved screens (build 3). `design/logo`: the logo.
 - Java 17, no libraries so far. Tests: `./gradlew testDebugUnitTest`.
 - Without an Android SDK: compile with `javac` against Robolectric's android-all jar (Maven
@@ -106,8 +111,14 @@ Redmi 12C (MediaTek, 2.9 GB, Android 14), the weakest target:
 - Dark videos (Dec 2026): both ways, live and after filming, in a very dark room, and about as dark
   as the phone's own camera. It is the light, not ELS. So `LowLight`: 20 fps in the dark, and
   `ElsToneAdapter.setDarkOnly()` brightens dark scenes, live and when finishing (`PREF_NIGHT`, on by
-  default; plain video with ELS off is only filmed at 20 fps). The log's `light:` values are
-  still to be seen.
+  default; plain video with ELS off is only filmed at 20 fps).
+- Build 5's log (0.9.5): the owner's dark room is 30 ms at ISO 7400, the camera's most. 20 fps
+  never started; probably shorter exposures in the preview, so the limit was lowered, and the
+  log now has "light in the preview". 2560x1440 finished with 60 fps and blend: 7 times the
+  video's length; 60 fps alone or the plain finish: 4 to 6 times. Nothing failed.
+- Ghosts in the dark (the owner saw them): the noise cleaning took faint movement for noise.
+  Now told by small patches and how dark it is (`ElsTemporalNr.patchWeight`), and half the
+  added motion blur.
 - Videos shared through a chat come in at 720p: judge quality from the original files.
 The owner now only has the Redmi 12C and a tablet to test on. Wanted later: OPPO, Tecno, Huawei
 (no Google Play: AppGallery), Samsung.
@@ -115,11 +126,13 @@ The owner now only has the Redmi 12C and a tablet to test on. Wanted later: OPPO
 ## Not proven on a phone yet (Dec 2026)
 Build 1 ran on the Redmi 12C without errors. Its log doesn't show: flash, touch to focus, the
 front camera, long videos, a video cut off and recovered, leaving the app while filming.
-From build 2: sharpening. All of build 3: motion photos (also in Xiaomi's gallery), 60 fps, 0.995x,
-motion blend, Signature colour, accent colour, the finishing panel, "Only while charging", the
-faster corner search in the dark. From build 4: 20 fps and brightening in the dark. Carrying on after being closed. The tablet.
+Seen working in logs: motion photos (0.1.4), 60 fps, motion blend, Signature colour, 0.995x, dark
+brightening when finishing. Not yet: sharpening, motion photos in Xiaomi's gallery, "Only while
+charging", 20 fps in the dark, the tablet, and all of build 6: settings by hand, slow motion,
+time-lapse, gimbal, histogram, zebras, peaking (PixelCopy may give a turned picture on some
+phones), flat colours, wind, less ghosting.
 
 ## Ideas for later
-GPU tracking while filming; a "gimbal" path (still, even pans, level horizon, bigger crop,
-footstep bob); face-aware framing; wind reduction; vertical video; hyperlapse; night video at
-20 fps; zebras, focus peaking, histogram, flat profile.
+GPU tracking while filming; face-aware framing; a level horizon and less footstep bob when
+finishing (needs gravity stored with the video); true 120 fps slow motion where the camera has
+it (see "high speed" in the log).
