@@ -29,7 +29,7 @@
     <string name="cam_style_walk_desc">Smooths footsteps.</string>
     <string name="cam_style_pan">Pan</string>
     <string name="cam_style_pan_desc">Makes slow turns even.</string>
-    <string name="cam_style_steady">Super Steady</string>
+    <string name="cam_style_steady">Extra steady</string>
     <string name="cam_style_steady_desc">The smoothest, with a bigger crop.</string>
     <string name="cam_style_lock">Lock on a point</string>
     <string name="cam_style_lock_desc">While filming, tap what should stay in place.</string>
@@ -50,6 +50,16 @@
     <string name="cam_sharp_least">None</string>
     <string name="cam_sharp_most">Phone max</string>
     <string name="cam_finishing">Videos finished after filming</string>
+    <string name="cam_light_heading">Low light</string>
+    <string name="cam_night">Brighter in the dark</string>
+    <string name="cam_night_desc">When it is dark, films 20 frames a second so each gets more light, and ELS brightens the picture. More noise, and movement looks less smooth. Off while 60 fps is on, apart from the brightening.</string>
+    <string name="cam_crashed">ELS closed unexpectedly</string>
+    <string name="cam_crashed_desc">What happened is in the log on this phone. Nothing is sent unless you share it yourself.</string>
+    <string name="cam_crashed_show">Show the log</string>
+    <string name="cam_not_now">Not now</string>
+    <string name="cam_privacy">Privacy</string>
+    <string name="cam_privacy_desc">ELS sends nothing: it has no access to the internet.</string>
+    <string name="cam_privacy_text">ELS Camera collects no data and can\'t use the internet.\n\nPhotos and videos are saved in your phone\'s gallery. The microphone is only used while you film. ELS doesn\'t ask for your location or save it.\n\nThe log is kept on this phone, for the last few times ELS ran. It holds the phone\'s model, settings, camera details and errors, no pictures or sound. It leaves the phone only if you share or save it, and you can clear it at any time.</string>
     <string name="cam_looks">Made after filming</string>
     <string name="cam_looks_desc">With Auto, turning on any of the next four makes ELS finish every video after filming. With Live they do nothing.</string>
     <string name="cam_charging">Only while charging</string>

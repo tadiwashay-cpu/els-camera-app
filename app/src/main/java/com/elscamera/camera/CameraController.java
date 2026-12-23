@@ -97,6 +97,9 @@ public class CameraController {
         void photoSaved(android.net.Uri uri, String type);
 
         void focused(boolean sharp);
+
+        /** Videos are now filmed at this many frames a second (fewer in the dark). */
+        void frameRate(int fps);
     }
 
     public static final int FLASH_OFF = 0, FLASH_AUTO = 1, FLASH_ON = 2;
@@ -259,6 +262,8 @@ public class CameraController {
             zoom = newZoom = 1.0f;
             smaller = 0;
             rawBroken = motionBroken = false;
+            lowLight.reset();
+            main.post(() -> listener.frameRate(setup.fps));
         }
         wanted = setup;
         previewSurface = surface;
@@ -348,6 +353,45 @@ public class CameraController {
     }
 
     private volatile Object[] light;
+    private final LowLight lowLight = new LowLight();
+    private boolean darkAllowed;
+
+    /** Whether videos may be filmed with fewer frames a second in the dark. */
+    public void setDarkAllowed(final boolean on) {
+        handler.post(() -> {
+            if( darkAllowed == on )
+                return;
+            darkAllowed = on;
+            lowLight.reset();
+            rateChanged();
+        });
+    }
+
+    /** The range for filming in the dark if it is dark now, else null. */
+    private int[] darkRange() {
+        return darkAllowed && wanted != null && wanted.video && lowLight.isDark() ? Sizes.darkRange(wanted.camera.fpsRanges) : null;
+    }
+
+    private void rateChanged() {
+        if( wanted == null || !wanted.video )
+            return;
+        int[] r = darkRange();
+        final int fps = r != null ? r[1] : wanted.fps;
+        main.post(() -> listener.frameRate(fps));
+        repeat();
+    }
+
+    /** Only between recordings: a video keeps its frame rate. */
+    private void watchLight(CaptureResult result) {
+        if( !darkAllowed || wanted == null || !wanted.video || videoTarget != null || Sizes.darkRange(wanted.camera.fpsRanges) == null )
+            return;
+        if( lowLight.add(result.get(CaptureResult.SENSOR_EXPOSURE_TIME), result.get(CaptureResult.SENSOR_SENSITIVITY),
+                result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST), SystemClock.elapsedRealtime()) ) {
+            ElsDiagnostics.event("the light: " + (lowLight.isDark() ? "dark" : "enough") + ", exposure " + result.get(CaptureResult.SENSOR_EXPOSURE_TIME) / 1000 + " us, iso "
+                    + result.get(CaptureResult.SENSOR_SENSITIVITY) + ", boost " + result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST));
+            rateChanged();
+        }
+    }
 
     /** For the log: how the camera exposes now, so a dark video can be explained. Any thread. */
     public String getLight() {
@@ -814,6 +858,9 @@ public class CameraController {
         if( locked )
             b.set(CaptureRequest.CONTROL_AE_LOCK, true);
         int[] fps = Sizes.fpsRange(c.fpsRanges, wanted.fps, wanted.video);
+        int[] dark = darkRange();
+        if( dark != null )
+            fps = dark;
         if( fps != null && !still )
             b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new Range<>(fps[0], fps[1]));
         if( wanted.video && c.canTurnOffStabilization() )
@@ -908,6 +955,7 @@ public class CameraController {
             if( result.getFrameNumber() % 10 == 0 || light == null )
                 light = new Object[]{result.get(CaptureResult.SENSOR_EXPOSURE_TIME), result.get(CaptureResult.SENSOR_SENSITIVITY),
                         result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST), aeState, exposure};
+            watchLight(result);
             Long readout = result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW);
             readoutNs = readout != null ? readout : 0;
             if( !ready ) {

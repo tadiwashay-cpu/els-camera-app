@@ -112,6 +112,7 @@ public class ElsFinisher {
     private float soften, sharpen; // 0: as filmed
     private boolean motionBlend = false; // experimental optical-flow blur (ElsMotionBlend)
     private SharedPreferences colourPrefs; // set for the light and colour engine
+    private boolean brightenDark;
     private ElsToneTrack toneTrack; // measured in pass 1, with colour on
     private boolean sixty = false; // a new frame halfway between every two
     private double speed = 1.0;
@@ -267,6 +268,11 @@ public class ElsFinisher {
         speed = on ? SLOW : 1.0;
     }
 
+    /** Brightens dark scenes, where there are any. The Signature look does that itself. */
+    public void setBrightenDark(boolean on) {
+        brightenDark = on;
+    }
+
     /** Applies the Signature look and the light engine, with the settings in prefs. */
     public void setColour(SharedPreferences prefs) {
         colourPrefs = prefs;
@@ -285,6 +291,8 @@ public class ElsFinisher {
             if( colourPrefs != null )
                 toneTrack = new ElsToneTrack(colourPrefs.getBoolean(ElsRenderer.PREF_ADAPTIVE_LIGHT, ElsRenderer.PREF_ADAPTIVE_LIGHT_DEFAULT),
                         colourPrefs.getBoolean(ElsRenderer.PREF_LOCAL_TONE, ElsRenderer.PREF_LOCAL_TONE_DEFAULT));
+            else if( brightenDark )
+                toneTrack = ElsToneTrack.forDark();
             // pass 1: measure
             ArrayList<double[]> motions = new ArrayList<>();
             int lost = analyse(motions, times, progress);
@@ -307,6 +315,15 @@ public class ElsFinisher {
             }
             if( toneTrack != null )
                 toneTrack.finish(fps);
+            if( toneTrack != null && colourPrefs == null ) {
+                if( toneTrack.isNeutral() ) {
+                    toneTrack = null; // nothing dark in it
+                }
+                else {
+                    float[] s = toneTrack.strongest();
+                    notes += String.format(Locale.US, ", dark scenes brightened (gamma down to %.2f, lift up to %.2f)", s[0], s[1]);
+                }
+            }
             long analysed = System.currentTimeMillis();
             if( sixty && fps > 45.0 ) {
                 sixty = false; // it already is
@@ -765,7 +782,7 @@ public class ElsFinisher {
     }
 
     private int analyse(ArrayList<double[]> motions, ArrayList<Long> times, Progress progress) throws IOException {
-        String key = inputKey() + "|" + focalNorm + "|" + (toneTrack == null ? "-"
+        String key = inputKey() + "|" + focalNorm + "|" + (toneTrack == null ? "-" : colourPrefs == null ? "dark"
                 : colourPrefs.getBoolean(ElsRenderer.PREF_ADAPTIVE_LIGHT, ElsRenderer.PREF_ADAPTIVE_LIGHT_DEFAULT)
                 + "," + colourPrefs.getBoolean(ElsRenderer.PREF_LOCAL_TONE, ElsRenderer.PREF_LOCAL_TONE_DEFAULT));
         try( ElsRecordFile file = new ElsRecordFile(new File(jobDir, MEASURE_FILE), key) ) {
@@ -980,6 +997,9 @@ public class ElsFinisher {
             for(float v : ElsRenderer.afterLookValues(p))
                 look.append('|').append(v);
             key += look;
+        }
+        else if( toneTrack != null ) {
+            key += "|dark";
         }
         final Kept kept = new Kept();
         kept.file = new ElsRecordFile(new File(jobDir, VIDEO_FILE), key);
@@ -1300,7 +1320,7 @@ public class ElsFinisher {
         while( motionBlend || sixty || toneTrack != null ) {
             try {
                 post = new ElsFinishPost(width, height, motionBlend, sixty, toneTrack, colourPrefs, cropZoom);
-                postNote = (motionBlend ? "blend " : "") + (sixty ? "60 fps " : "") + (toneTrack != null ? "colour" : "");
+                postNote = (motionBlend ? "blend " : "") + (sixty ? "60 fps " : "") + (toneTrack == null ? "" : colourPrefs != null ? "colour" : "light");
                 return;
             }
             catch(RuntimeException e) {

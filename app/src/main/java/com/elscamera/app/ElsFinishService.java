@@ -582,6 +582,7 @@ public class ElsFinishService extends Service {
             // not on top of a look already in the video
             if( !ElsRenderer.COLOUR_LOOKS && prefs.getBoolean(ElsRenderer.PREF_AFTER_COLOUR, false) )
                 finisher.setColour(prefs);
+            finisher.setBrightenDark(prefs.getBoolean(ElsRenderer.PREF_NIGHT, true));
             final long[] lastUpdate = {0};
             finisher.run(new ElsFinisher.Progress() {
                 @Override

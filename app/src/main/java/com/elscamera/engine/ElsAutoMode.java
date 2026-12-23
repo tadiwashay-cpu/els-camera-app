@@ -1,6 +1,6 @@
 package com.elscamera.engine;
 
-/** ELS Auto mode: picks the stabilization mode (Standard, Walk, Pan or Super Steady) from the
+/** ELS Auto mode: picks the stabilization mode (Standard, Walk, Pan or Extra steady) from the
  *  camera's measured motion. Plain Java so it can be unit tested on a PC.
  *
  *  The motion is the vision estimate of the camera's turn from frame to frame, as a rate of

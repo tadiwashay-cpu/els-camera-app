@@ -53,6 +53,25 @@ public class ElsToneAdapter {
 
     private final int[] histogram = new int[BINS];
 
+    /** With setDarkOnly(): a frame whose middle is below DARK_FULL is lifted fully, one above
+     *  DARK_NONE is left exactly as filmed; and the curve is held back, so night stays night. */
+    static final float DARK_FULL = 0.10f, DARK_NONE = 0.30f;
+    static final float DARK_ONLY_GAMMA = 0.70f;
+    private volatile boolean darkOnly = false;
+
+    /** Only brightens dark scenes: no black point, nothing at all in normal light. */
+    public void setDarkOnly(boolean on) {
+        darkOnly = on;
+    }
+
+    /** What is left of a frame's targets with setDarkOnly(). */
+    static float[] onlyDark(float[] t, float p50) {
+        float w = Math.max(0.0f, Math.min(1.0f, (DARK_NONE - p50) / (DARK_NONE - DARK_FULL)));
+        w = w * w * (3.0f - 2.0f * w);
+        float gamma = Math.max(DARK_ONLY_GAMMA, Math.min(1.0f, t[1]));
+        return new float[]{0.0f, 1.0f + (gamma - 1.0f) * w, t[2] * w};
+    }
+
     /** Measures a frame's grey copy (one byte a pixel, row by row) and sets new targets. */
     public void measure(byte[] luma, int width, int height) {
         if( luma == null || width <= 0 || height <= 0 || luma.length < width * height )
@@ -72,6 +91,8 @@ public class ElsToneAdapter {
         float p50 = percentile(count, 0.50f);
         float p995 = percentile(count, 0.995f);
         float[] t = targetsFor(p01, p50, p995);
+        if( darkOnly )
+            t = onlyDark(t, p50);
         targetBlack = t[0];
         targetGamma = t[1];
         targetLift = t[2];

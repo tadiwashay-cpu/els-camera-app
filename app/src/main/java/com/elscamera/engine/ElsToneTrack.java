@@ -24,6 +24,34 @@ public class ElsToneTrack {
         this.local = local;
     }
 
+    /** Only brightens dark scenes, and only where there are any: see isNeutral(). */
+    public static ElsToneTrack forDark() {
+        ElsToneTrack t = new ElsToneTrack(true, false);
+        t.adapter.setDarkOnly(true);
+        return t;
+    }
+
+    /** Whether it wouldn't change any frame visibly. */
+    public boolean isNeutral() {
+        if( local )
+            return false;
+        for(float[] v : values) {
+            if( v[0] > 0.004f || Math.abs(v[1] - 1.0f) > 0.02f || v[2] > 0.02f )
+                return false;
+        }
+        return true;
+    }
+
+    /** The strongest lift, for the log: {gamma, lift}. */
+    public float[] strongest() {
+        float[] s = {1.0f, 0.0f};
+        for(float[] v : values) {
+            s[0] = Math.min(s[0], v[1]);
+            s[1] = Math.max(s[1], v[2]);
+        }
+        return s;
+    }
+
     /** Measures the next frame's grey copy. */
     public void add(byte[] luma, int width, int height) {
         values.add(adaptive ? adapter.measureTargets(luma, width, height) : new float[]{0.0f, 1.0f, 0.0f});

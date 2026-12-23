@@ -49,6 +49,7 @@ public final class ElsPath implements VideoPath {
             renderer.setExpectedFps(fps);
             if( plan.capture.pixels() >= prefs.getLong(PREF_LIGHTER_PIXELS, Long.MAX_VALUE) )
                 renderer.startLighter();
+            renderer.setBrightenDark(prefs.getBoolean(ElsRenderer.PREF_NIGHT, true));
             renderer.setGuardListener(this::learn);
             ElsGravity gravity = null;
             if( prefs.getBoolean(ElsRenderer.PREF_HORIZON, ElsRenderer.PREF_HORIZON_DEFAULT) ) {

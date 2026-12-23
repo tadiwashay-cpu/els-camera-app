@@ -314,6 +314,10 @@ public class ElsRenderer implements SurfaceTexture.OnFrameAvailableListener {
             "        c *= mix(1.0, mix(g0, g1, zf - z0) * " + ElsLocalTone.GAIN_SCALE + ", uLocal);\n" +
             "    }\n";
 
+    /** Preference (on unless changed): dark videos are brightened, and filmed with fewer frames
+     *  a second so each gets more light. */
+    public static final String PREF_NIGHT = "preference_els_night";
+
     /** Preference: the Signature look and the light engine, applied after filming. */
     public static final String PREF_AFTER_COLOUR = "preference_els_finish_colour";
 
@@ -1291,6 +1295,12 @@ public class ElsRenderer implements SurfaceTexture.OnFrameAvailableListener {
         this.highlightRollOff = highlights;
         this.localToneOn = local;
         this.skinSky = skin_sky;
+    }
+
+    /** Brightens dark scenes and leaves others as filmed. Call before recording starts. */
+    public void setBrightenDark(boolean on) {
+        tone.setDarkOnly(on);
+        adaptiveLight = on;
     }
 
     private volatile float realCameraFps = 0.0f;

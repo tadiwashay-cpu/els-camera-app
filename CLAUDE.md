@@ -80,6 +80,10 @@ everything in one go. Aim for 8 to 12 builds in total. Pushes don't build; start
 **Build 4: release candidate**
 - Fixes and speed; a release key in GitHub secrets, privacy policy, opt-in crash reports,
   store texts, free/Pro split, trademark check of the name, legal advice on the move.
+- Done: `release.yml` (needs the secrets ELS_KEY and ELS_KEY_PASSWORD), `store/` (privacy policy,
+  store texts, first look at the name), a question after a crash. Open, the owner's: the key, the
+  split, a contact address, "ELS" (Brother has a US trademark in class 9), a lawyer.
+- No "Super Steady" in texts: it is someone's trademark. The mode is "Extra steady".
 
 ## Known about the phones
 Redmi 12C (MediaTek, 2.9 GB, Android 14), the weakest target:
@@ -99,9 +103,11 @@ Redmi 12C (MediaTek, 2.9 GB, Android 14), the weakest target:
 - Build 2's log (Dec 2026): live 1920x1440 a steady 29.6 fps; live 2560x1440 far too slow (13-25
   fps). 2560x1440 filmed plain and finished: 15 s of video took 79 s. Android closed ELS twice
   in the background for lack of memory.
-- Open: one live video was about four stops darker than one finished afterwards, same scene. Our
-  shaders don't darken (checked in WebGL), so the camera's frames were dark, or the light was
-  off. The log's `light:` values (exposure, iso, boost) in both ways will tell.
+- Dark videos (Dec 2026): both ways, live and after filming, in a very dark room, and about as dark
+  as the phone's own camera. It is the light, not ELS. So `LowLight`: 20 fps in the dark, and
+  `ElsToneAdapter.setDarkOnly()` brightens dark scenes, live and when finishing (`PREF_NIGHT`, on by
+  default; plain video with ELS off is only filmed at 20 fps). The log's `light:` values are
+  still to be seen.
 - Videos shared through a chat come in at 720p: judge quality from the original files.
 The owner now only has the Redmi 12C and a tablet to test on. Wanted later: OPPO, Tecno, Huawei
 (no Google Play: AppGallery), Samsung.
@@ -111,7 +117,7 @@ Build 1 ran on the Redmi 12C without errors. Its log doesn't show: flash, touch 
 front camera, long videos, a video cut off and recovered, leaving the app while filming.
 From build 2: sharpening. All of build 3: motion photos (also in Xiaomi's gallery), 60 fps, 0.995x,
 motion blend, Signature colour, accent colour, the finishing panel, "Only while charging", the
-faster corner search in the dark. Carrying on after being closed. The tablet.
+faster corner search in the dark. From build 4: 20 fps and brightening in the dark. Carrying on after being closed. The tablet.
 
 ## Ideas for later
 GPU tracking while filming; a "gimbal" path (still, even pans, level horizon, bigger crop,

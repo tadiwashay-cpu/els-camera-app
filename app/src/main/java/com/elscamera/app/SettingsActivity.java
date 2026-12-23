@@ -92,6 +92,8 @@ public class SettingsActivity extends Activity {
                         R.string.cam_style_lock_desc, R.string.cam_style_auto_desc});
         section(R.string.cam_horizon_heading);
         toggle(R.string.cam_horizon, R.string.cam_horizon_desc, ElsRenderer.PREF_HORIZON, ElsRenderer.PREF_HORIZON_DEFAULT);
+        section(R.string.cam_light_heading);
+        toggle(R.string.cam_night, R.string.cam_night_desc, ElsRenderer.PREF_NIGHT, true);
         section(R.string.cam_finishing);
         row(getString(R.string.cam_looks), getString(R.string.cam_looks_desc), null, null);
         toggle(R.string.els_ui_finish_colour, R.string.els_ui_finish_colour_desc, ElsRenderer.PREF_AFTER_COLOUR, false);
@@ -110,6 +112,8 @@ public class SettingsActivity extends Activity {
         toggle(R.string.cam_grid, 0, Prefs.GRID, true);
         section(R.string.cam_help);
         row(getString(R.string.els_diagnostics), getString(R.string.cam_log_desc), null, () -> startActivity(new Intent(this, ElsDiagnosticsActivity.class)));
+        row(getString(R.string.cam_privacy), getString(R.string.cam_privacy_desc), null, () ->
+                new android.app.AlertDialog.Builder(this).setTitle(R.string.cam_privacy).setMessage(R.string.cam_privacy_text).setPositiveButton(android.R.string.ok, null).show());
         row(getString(R.string.els_capability_report), getString(R.string.cam_report_desc), null, () -> startActivity(new Intent(this, ElsCapabilityActivity.class)));
         row(getString(R.string.els_ui_check_again), getString(R.string.els_ui_check_again_desc), null, this::checkPhone);
 

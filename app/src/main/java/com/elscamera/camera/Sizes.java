@@ -145,6 +145,17 @@ public final class Sizes {
         return best;
     }
 
+    /** The frame rate for filming in the dark: 20 to 25 a second, the longest exposure of these;
+     *  null if the camera has none. */
+    public static int[] darkRange(int[][] offered) {
+        int[] best = null;
+        for(int[] r : offered) {
+            if( r[1] >= 20 && r[1] <= 25 && (best == null || better(r, best, 20, true)) )
+                best = r;
+        }
+        return best;
+    }
+
     private static boolean better(int[] a, int[] b, int fps, boolean steady) {
         int da = Math.abs(a[1] - fps), db = Math.abs(b[1] - fps);
         if( da != db )

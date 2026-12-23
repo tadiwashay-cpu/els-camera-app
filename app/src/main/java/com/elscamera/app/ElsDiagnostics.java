@@ -48,6 +48,8 @@ import java.util.Map;
  */
 public class ElsDiagnostics {
     private static final String TAG = "ElsDiagnostics";
+    /** Set by a crash, so the next start can say so. */
+    static final String PREF_CRASHED = "els_crashed";
     public static final String PREF_ENABLED = "preference_els_diagnostics";
     public static final boolean PREF_ENABLED_DEFAULT = true;
     private static final String DIR = "els_diagnostics";
@@ -258,6 +260,7 @@ public class ElsDiagnostics {
         }
         catch(IOException ignored) {
         }
+        PreferenceManager.getDefaultSharedPreferences(app).edit().putBoolean(PREF_CRASHED, true).commit(); // before the app is gone
     }
 
     // ---------------------------------------------------------------- how earlier runs ended

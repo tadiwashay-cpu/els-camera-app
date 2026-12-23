@@ -45,6 +45,33 @@ public class ElsToneTest {
         assertTrue("mid " + mid, mid > 0.3 && mid < 0.45);
     }
 
+    private static ElsToneAdapter darkOnly(int hi) {
+        ElsToneAdapter tone = new ElsToneAdapter();
+        tone.setDarkOnly(true);
+        tone.measure(frame(0, hi), W, H);
+        tone.update(0);
+        return tone;
+    }
+
+    @Test
+    public void darkOnlyBrightensNightAndNothingElse() {
+        // the owner's dark room: middle about 0.03
+        ElsToneAdapter night = darkOnly(16);
+        assertTrue("" + night.output(0.03f), night.output(0.03f) > 0.10f && night.output(0.03f) < 0.25f);
+        for(int hi : new int[]{156, 200, 255}) {
+            ElsToneAdapter day = darkOnly(hi);
+            for(float v = 0.0f; v <= 1.0f; v += 0.1f)
+                assertEquals(v, day.output(v), 1e-4f);
+        }
+        // more light in the scene never looks darker in the video
+        float before = 0.0f;
+        for(int hi = 6; hi < 200; hi += 4) {
+            float mid = darkOnly(hi).output(hi / 510.0f);
+            assertTrue(hi + ": " + mid + " after " + before, mid > before - 0.02f);
+            before = mid;
+        }
+    }
+
     @Test
     public void nearlyBlackSceneIsLiftedLess() {
         ElsToneAdapter tone = new ElsToneAdapter();

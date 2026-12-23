@@ -2,6 +2,7 @@ package com.elscamera.camera;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -103,6 +104,28 @@ public class SizesTest {
         assertArrayEquals(new int[]{15, 24}, Sizes.fpsRange(new int[][]{{15, 15}, {15, 24}}, 30, true));
         assertArrayEquals(new int[]{30, 30}, Sizes.fpsRange(new int[][]{{60, 60}, {30, 60}, {30, 30}}, 30, true));
         assertNull(Sizes.fpsRange(new int[0][], 30, true));
+    }
+
+    @Test
+    public void darkness() {
+        assertArrayEquals(new int[]{20, 20}, Sizes.darkRange(new int[][]{{10, 10}, {15, 15}, {15, 20}, {20, 20}, {5, 30}, {30, 30}}));
+        assertArrayEquals(new int[]{24, 24}, Sizes.darkRange(new int[][]{{24, 24}, {30, 30}}));
+        assertNull(Sizes.darkRange(new int[][]{{15, 30}, {30, 30}}));
+
+        LowLight l = new LowLight();
+        long frame = 33333333L;
+        assertFalse(l.add(null, 3200, 100, 0));
+        assertFalse(l.add(frame, 3200, 100, 0));
+        assertFalse(l.add(frame, 100, 100, 500)); // it didn't last
+        assertFalse(l.add(frame, 3200, 100, 1000));
+        assertTrue(l.add(frame, 3200, 100, 1800));
+        assertTrue(l.isDark());
+        // the same light at 20 fps: longer, less gain. It stays
+        for(int t = 2000; t < 9000; t += 50)
+            assertFalse(l.add(50000000L, 2133, 100, t));
+        assertFalse(l.add(10000000L, 200, 100, 9000));
+        assertTrue(l.add(10000000L, 200, 100, 9800));
+        assertFalse(l.isDark());
     }
 
     @Test

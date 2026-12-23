@@ -70,6 +70,7 @@ import java.util.Locale;
  *  that size, and openIfReady() hands both to the controller once the surface has it. */
 public class MainActivity extends Activity implements CameraController.Listener, VideoRecorder.Listener {
     private static final int FPS = 30;
+    private int fps = FPS; // fewer in the dark
 
     /** Doesn't change while the app runs. */
     private static List<CameraInfo> cameras;
@@ -280,6 +281,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         });
         ElsFinishService.resumePending(this);
         ElsMotionPhoto.recover(this);
+        askAboutCrash();
         if( cameras != null )
             apply();
         else
@@ -380,6 +382,8 @@ public class MainActivity extends Activity implements CameraController.Listener,
         setup = new CameraController.Setup(camera, video, size, prefs.getBoolean(Prefs.RAW, false), motionSize(ratio), FPS);
         controller.setFlash(flashMode);
         controller.setTorch(torch && video);
+        // 60 fps is made from 30
+        controller.setDarkAllowed(prefs.getBoolean(ElsRenderer.PREF_NIGHT, true) && !prefs.getBoolean(com.elscamera.engine.ElsMotionBlend.PREF_60, false));
         controller.setPlainPicture(sharpness() < ElsRenderer.SHARPNESS_MAX);
         overlay.clear();
         ready = false;
@@ -392,6 +396,16 @@ public class MainActivity extends Activity implements CameraController.Listener,
         preview.getHolder().setFixedSize(size.width, size.height);
         openIfReady();
         show();
+    }
+
+    /** After a crash, once: the report is only sent if the user shares it. */
+    private void askAboutCrash() {
+        if( !prefs.getBoolean(ElsDiagnostics.PREF_CRASHED, false) )
+            return;
+        prefs.edit().remove(ElsDiagnostics.PREF_CRASHED).apply();
+        new android.app.AlertDialog.Builder(this).setTitle(R.string.cam_crashed).setMessage(R.string.cam_crashed_desc)
+                .setPositiveButton(R.string.cam_crashed_show, (d, w) -> startActivity(new Intent(this, ElsDiagnosticsActivity.class)))
+                .setNegativeButton(R.string.cam_not_now, null).show();
     }
 
     /** The size of motion photos' videos, or null if they are off. */
@@ -492,6 +506,14 @@ public class MainActivity extends Activity implements CameraController.Listener,
     }
 
     @Override
+    public void frameRate(int fps) {
+        if( recorder != null || this.fps == fps )
+            return;
+        this.fps = fps;
+        show();
+    }
+
+    @Override
     public void motionFailed() {
         say(getString(R.string.cam_motion_failed));
     }
@@ -575,7 +597,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         sharpPanel.setVisibility(View.GONE);
         ElsStabilizeMode mode = ElsStabilizeMode.get(ElsStabilizeMode.fromPref(prefs.getString(ElsStabilizeMode.PREF, ElsStabilizeMode.PREF_DEFAULT)));
         Plan plan = plan(mode);
-        recorder = new VideoRecorder(this, names.video(new Date()), videoSize, FPS, pictureTurn(), sound, plan,
+        recorder = new VideoRecorder(this, names.video(new Date()), videoSize, fps, pictureTurn(), sound, plan,
                 plan.way == Plan.Way.LIVE ? ElsPath.maker(getApplicationContext(), plan, camera, mode) : VideoPath.PLAIN, this);
         recorder.setCamera(controller);
         recorder.start();
@@ -598,7 +620,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         Plan.Phone phone = new Plan.Phone();
         phone.weak = ElsPhoneCheck.isWeak(this);
         phone.frameMemory = ElsFrameMemory.budget(this);
-        phone.frames = Math.max(2, (int)Math.round(FPS * mode.lookaheadSeconds)) + ElsFrameMemory.TRANSIT_SLOTS;
+        phone.frames = Math.max(2, (int)Math.round(fps * mode.lookaheadSeconds)) + ElsFrameMemory.TRANSIT_SLOTS;
         phone.slowCapturePixels = prefs.getLong(ElsRenderer.PREF_SLOW_CAPTURE_PIXELS, Long.MAX_VALUE);
         return Plan.choose(elsOn(), ElsPhoneCheck.after(this, videoSize.pixels()), videoSize, camera.fullRateSizes(), phone, mode.cropZoom, mode.cropZoomSameSize,
                 camera.focal(zoom, videoSize.ratio()), sharpness());
@@ -1302,7 +1324,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         raw.setContentDescription(getString(R.string.cam_raw) + " " + getString(rawOn ? R.string.cam_on : R.string.cam_off));
         label.setVisibility(video && videoSize != null ? View.VISIBLE : View.GONE);
         if( videoSize != null )
-            label.setText(Sizes.label(videoSize, FPS));
+            label.setText(Sizes.label(videoSize, fps));
         videoName.setTextColor(video ? accent : 0xb3ffffff);
         photoName.setTextColor(video ? 0xb3ffffff : accent);
         int others = filming ? View.INVISIBLE : View.VISIBLE;

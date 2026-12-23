@@ -16,7 +16,7 @@ android {
         targetSdk = 36
         // higher with every build, so each installs over the last
         versionCode = number
-        versionName = "0.1.${number}"
+        versionName = System.getenv("ELS_KEY_FILE") ? "1.0" : "0.9.${number}"
     }
 
     // test builds: one key for all, so they install over each other. Never for a release
@@ -29,8 +29,23 @@ android {
         }
     }
 
+    // the release key: only from GitHub secrets (see .github/workflows/release.yml)
+    def releaseKey = System.getenv('ELS_KEY_FILE')
+    if( releaseKey ) {
+        signingConfigs {
+            release {
+                storeFile = file(releaseKey)
+                storePassword = System.getenv('ELS_KEY_PASSWORD')
+                keyAlias = 'els'
+                keyPassword = System.getenv('ELS_KEY_PASSWORD')
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if( releaseKey )
+                signingConfig = signingConfigs.release
             // shorter names and no unused code: smaller, and harder to read when taken apart.
             // Its signing key goes in GitHub secrets, never in the repository
             minifyEnabled = true

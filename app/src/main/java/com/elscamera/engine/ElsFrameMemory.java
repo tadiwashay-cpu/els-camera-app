@@ -11,7 +11,7 @@ import android.util.Log;
  *
  *  More memory doesn't change a recording that already has all it needs: ELS only takes what a
  *  recording needs (the mode's lookahead plus the frames on their way through the analysis). It
- *  matters for the smoother modes (Walk, Super Steady, Auto: half a second of lookahead) at
+ *  matters for the smoother modes (Walk, Extra steady, Auto: half a second of lookahead) at
  *  1440p and 60 fps, and for stabilizing 4K at all. The most it may be is MAX_BYTES, and no more
  *  than MAX_SHARE_OF_RAM of the phone's RAM.
  *
@@ -34,7 +34,7 @@ public class ElsFrameMemory {
     /** Stored frames beyond the lookahead, for the frames still on their way through the
      *  analysis (see ElsRenderer). */
     public static final int TRANSIT_SLOTS = 8;
-    /** The longest lookahead of any mode (Super Steady, Auto), seconds. */
+    /** The longest lookahead of any mode (Extra steady, Auto), seconds. */
     public static final double LONGEST_LOOKAHEAD_SECONDS = 0.5;
     /** Quality capture is at most this wide (set by the camera code). */
     static final int MAX_CAPTURE_WIDTH = 2560;
