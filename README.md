@@ -1,6 +1,6 @@
 # ELS Camera
 
-A camera app for Android with its own video stabilization (ELS). Private: all rights reserved.
+A camera app for Android with its own video stabilization (ELS). All rights reserved.
 
-Every push builds a test APK: Actions > Build APK > the run > Artifacts.
+Test APK: Actions > Build APK > Run workflow, then the run > Artifacts. Pushes don't build.
 See CLAUDE.md for the rules, the plan and what is known about the phones.

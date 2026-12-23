@@ -1,10 +1,10 @@
 name: Build APK
+# only when asked for (Actions > Build APK > Run workflow): the owner wants few, big builds
 on:
   workflow_dispatch:
-  push:
 permissions:
   contents: read
-# a private repository has limited free build time: drop a build when a newer push arrives
+# a private repository has limited free build time: a newer build replaces one still running
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true

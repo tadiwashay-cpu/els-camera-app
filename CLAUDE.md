@@ -27,7 +27,7 @@ none of Open Camera's code.
   point the camera at `getInputSurface()`.
 - `com.elscamera.app`: finishing after filming (`ElsFinishService`, `ElsFinisher`), motion
   photos, the log (`ElsDiagnostics`), the phone check's dialog. `MainActivity` is a stand-in.
-- `design/mockups`: the approved screens (step 8). `design/logo`: the logo.
+- `design/mockups`: the approved screens (build 3). `design/logo`: the logo.
 - Java 17, no libraries so far. Tests: `./gradlew testDebugUnitTest`.
 
 ## Version 1 (agreed Dec 2026)
@@ -35,21 +35,36 @@ Video with full ELS, photos, **RAW (DNG)**, motion photos, zoom, flash, tap to f
 exposure, the sharpness slider, front and back cameras. Later: manual controls, slow motion,
 time-lapse and the rest.
 
-Build order, one test build each, tried on a phone before the next:
-1. Camera2 preview at the right shape and way up on every screen ratio; permissions;
-   switching between front and back; surviving pause, calls and other apps taking the camera.
-2. Photos: JPEG to MediaStore, orientation, flash, tap to focus and exposure, zoom. Then RAW:
-   DngCreator, only where the camera lists the RAW capability, JPEG saved next to it.
-3. Video: MediaCodec or MediaRecorder with sound, sizes including 4:3 (1920x1440), bitrate
-   from `ElsBitrate`. Never lose a recording: keep what was filmed if anything fails.
-4. ELS live through `ElsRenderer` (modes, governor, frame rate guard, frame memory).
-5. After filming: arm `ElsFinishService`, `ElsPhoneCheck.after()` for Auto / Live / After, the
-   phone check at the first start, "Finishing n% - keep ELS open".
-6. The sharpness slider (0-10, default 3, `ElsSharpen`; below 10 ask the camera for
-   EDGE_MODE_OFF), motion photos (`ElsMotionRecorder`; stay IS_PENDING until the video is in).
-7. The approved interface in full, settings, accent colour.
-8. Before release: a release key in GitHub secrets, privacy policy, opt-in crash reports,
-   store texts, free/Pro split, trademark check of the name, legal advice on the move.
+Four big builds (the owner's choice: few builds, each with a lot in it). Do everything that can
+be tested without a phone before asking for a build; collect the logs from all phones, then fix
+everything in one go. Aim for 8 to 12 builds in total. Pushes don't build; start one with
+`gh api -X POST repos/tadiwashay-cpu/els-camera-app/actions/workflows/build.yml/dispatches -f ref=main`.
+
+**Build 1: camera**
+- Camera2 preview at the right shape and way up on every screen ratio; permissions; front and
+  back; surviving pause, calls and other apps taking the camera.
+- Photos: JPEG to MediaStore, orientation, flash, tap to focus and exposure, zoom. RAW:
+  DngCreator, only where the camera lists the RAW capability, JPEG saved next to it.
+- Plain video with sound: MediaCodec or MediaRecorder, sizes including 4:3 (1920x1440),
+  bitrate from `ElsBitrate`. Never lose a recording: keep what was filmed if anything fails.
+- A simple, clean screen laid out like design/mockups, so build 3 only has to finish it.
+- Everything the camera does and every failure goes to `ElsDiagnostics`: one log per phone has
+  to be enough to find a bug.
+
+**Build 2: ELS**
+- Live through `ElsRenderer` (modes, governor, frame rate guard, frame memory).
+- After filming: arm `ElsFinishService`, `ElsPhoneCheck.after()` for Auto / Live / After, the
+  phone check at the first start, "Finishing n% - keep ELS open".
+- The sharpness slider (0-10, default 3, `ElsSharpen`; below 10 ask the camera for
+  EDGE_MODE_OFF).
+
+**Build 3: the full app**
+- Motion photos (`ElsMotionRecorder`; stay IS_PENDING until the video is in), 60 fps, 0.995x,
+  motion blend, Signature colour, the approved interface in full, settings, accent colour.
+
+**Build 4: release candidate**
+- Fixes and speed; a release key in GitHub secrets, privacy policy, opt-in crash reports,
+  store texts, free/Pro split, trademark check of the name, legal advice on the move.
 
 ## Known about the phones
 Redmi 12C (MediaTek, 2.9 GB, Android 14), the weakest target:
