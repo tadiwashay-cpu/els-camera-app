@@ -200,6 +200,11 @@ public final class CameraInfo {
         return focusAreas > 0 && has(focusModes, CameraMetadata.CONTROL_AF_MODE_AUTO);
     }
 
+    /** The oldest kind of camera measures for the flash by itself, during the photo. */
+    boolean measuresForFlash() {
+        return level != CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY;
+    }
+
     boolean canTurnOffStabilization() {
         return has(stabilizeModes, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF);
     }

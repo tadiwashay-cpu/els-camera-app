@@ -134,6 +134,8 @@ final class SoundRecorder extends Thread {
         SoundClock clock = new SoundClock(rate);
         AudioTimestamp stamp = new AudioTimestamp();
         long read = 0, blocks = 0;
+        long bufferUs = mic.getBufferSizeInFrames() * 1000000L / rate;
+        boolean trusted = true;
         String problem = null;
         while( !stopping ) {
             int n = mic.read(block, 0, block.length);
@@ -150,11 +152,15 @@ final class SoundRecorder extends Thread {
                     peak = v;
             }
             // when the first of these samples was heard
-            long at;
-            if( mic.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS && stamp.nanoTime > 0 )
-                at = stamp.nanoTime / 1000 + (read - stamp.framePosition) * 1000000L / rate;
-            else
-                at = System.nanoTime() / 1000 - samples * 1000000L / rate;
+            long readAt = System.nanoTime() / 1000, reported = -1;
+            if( trusted && mic.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS && stamp.nanoTime > 0 )
+                reported = stamp.nanoTime / 1000 + (read - stamp.framePosition) * 1000000L / rate;
+            long at = SoundClock.recordedAt(reported, readAt, samples, rate, bufferUs);
+            if( reported >= 0 && at != reported ) {
+                // not switching back and forth between two clocks
+                trusted = false;
+                ElsDiagnostics.event("the microphone's clock is " + (reported - at) / 1000 + " ms off, not used");
+            }
             read += samples;
             int missing = clock.silenceBefore(at);
             if( missing > 0 )

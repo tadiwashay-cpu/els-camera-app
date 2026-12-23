@@ -87,6 +87,16 @@ public class StepsAndClocksTest {
     }
 
     @Test
+    public void wrongMicrophoneClock() {
+        long now = 90000000, block = 1024 * 1000000L / 48000;
+        assertEquals(now - block - 40000, SoundClock.recordedAt(now - block - 40000, now, 1024, 48000, 1000000)); // waited a little
+        assertEquals(now - 1200000, SoundClock.recordedAt(now - 1200000, now, 1024, 48000, 1000000)); // the phone was busy
+        assertEquals(now - block, SoundClock.recordedAt(now + 5000000, now, 1024, 48000, 1000000)); // in the future
+        assertEquals(now - block, SoundClock.recordedAt(now - 30000000, now, 1024, 48000, 1000000));
+        assertEquals(now - block, SoundClock.recordedAt(-1, now, 1024, 48000, 1000000));
+    }
+
+    @Test
     public void lostSoundBecomesSilence() {
         SoundClock c = new SoundClock(48000);
         assertEquals(0, c.silenceBefore(0));

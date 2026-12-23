@@ -161,7 +161,7 @@ public class CameraController {
         final boolean raw;
         final long start = SystemClock.elapsedRealtime();
         final ShutterSteps steps;
-        boolean triggered, jpeg, shooting;
+        boolean triggered, measured, jpeg, shooting;
         Image rawImage;
         TotalCaptureResult result;
 
@@ -378,9 +378,9 @@ public class CameraController {
             if( c.canFocusOnTouch() ) {
                 focusArea = area(Zoom.area(shown, p[0], p[1], 0.12f));
                 repeat();
-                trigger(CameraMetadata.CONTROL_AF_TRIGGER_CANCEL, false);
+                trigger(CameraMetadata.CONTROL_AF_TRIGGER_CANCEL, CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE);
                 focusingSince = SystemClock.elapsedRealtime();
-                trigger(CameraMetadata.CONTROL_AF_TRIGGER_START, false);
+                trigger(CameraMetadata.CONTROL_AF_TRIGGER_START, CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE);
             }
             else {
                 locked = false;
@@ -399,7 +399,7 @@ public class CameraController {
             boolean focus = focusArea != null;
             forgetTouch();
             if( shot == null && focus )
-                trigger(CameraMetadata.CONTROL_AF_TRIGGER_CANCEL, false);
+                trigger(CameraMetadata.CONTROL_AF_TRIGGER_CANCEL, CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE);
             repeat();
         });
     }
@@ -418,7 +418,8 @@ public class CameraController {
             CameraInfo c = wanted.camera;
             int afMode = c.focusMode(false, focusArea != null);
             boolean focus = afMode != CameraMetadata.CONTROL_AF_MODE_OFF && focusArea == null;
-            shot = new Shot(c, name, turn, rawReader != null, new ShutterSteps(focus, c.flash && flash == FLASH_ON, c.flash && flash == FLASH_AUTO));
+            boolean measures = c.flash && c.measuresForFlash();
+            shot = new Shot(c, name, turn, rawReader != null, new ShutterSteps(focus, measures && flash == FLASH_ON, measures && flash == FLASH_AUTO));
             ElsDiagnostics.event("photo " + name + ": turn " + turn + ", " + jpegReader.size + (shot.raw ? " and raw" : "")
                     + ", flash " + flash + ", zoom " + zoom + ", focus state " + afState + ", light state " + aeState);
             handler.postDelayed(photoTooLate, PHOTO_MS);
@@ -794,7 +795,7 @@ public class CameraController {
     }
 
     /** One frame that starts or cancels focusing, or lets the flash measure. */
-    private void trigger(int af, boolean measure) {
+    private void trigger(int af, int measure) {
         triggerFrame = Long.MAX_VALUE;
         triggerTime = SystemClock.elapsedRealtime();
         if( af == CameraMetadata.CONTROL_AF_TRIGGER_CANCEL )
@@ -805,8 +806,8 @@ public class CameraController {
             CaptureRequest.Builder b = previewRequest();
             if( af != CameraMetadata.CONTROL_AF_TRIGGER_IDLE )
                 b.set(CaptureRequest.CONTROL_AF_TRIGGER, af);
-            if( measure )
-                b.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_START);
+            if( measure != CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE )
+                b.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, measure);
             final Object tag = new Object();
             triggerTag = tag;
             b.setTag(tag);
@@ -894,10 +895,11 @@ public class CameraController {
         switch( step ) {
             case FOCUS:
                 shot.triggered = true;
-                trigger(CameraMetadata.CONTROL_AF_TRIGGER_START, false);
+                trigger(CameraMetadata.CONTROL_AF_TRIGGER_START, CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE);
                 break;
             case METER:
-                trigger(CameraMetadata.CONTROL_AF_TRIGGER_IDLE, true);
+                shot.measured = true;
+                trigger(CameraMetadata.CONTROL_AF_TRIGGER_IDLE, CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_START);
                 break;
             case SHOOT:
                 shoot();
@@ -1043,8 +1045,11 @@ public class CameraController {
             handler.post(this::stopNow);
             return;
         }
-        if( s.triggered && focusArea == null )
-            trigger(CameraMetadata.CONTROL_AF_TRIGGER_CANCEL, false);
+        // after a flash measurement without its photo the camera keeps the light locked
+        int unlock = s.measured && !s.jpeg ? CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_CANCEL : CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE;
+        boolean refocus = s.triggered && focusArea == null;
+        if( refocus || unlock != CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE )
+            trigger(refocus ? CameraMetadata.CONTROL_AF_TRIGGER_CANCEL : CameraMetadata.CONTROL_AF_TRIGGER_IDLE, unlock);
         repeat();
     }
 }

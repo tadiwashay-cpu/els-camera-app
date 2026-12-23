@@ -39,6 +39,17 @@ public class SoundClock {
         return samples;
     }
 
+    /** When a block just read was recorded. Some phones report a wrong position for the
+     *  microphone: what can't be true is replaced by the time of reading.
+     *  @param reported From AudioTimestamp, or negative if there is none.
+     *  @param nowUs    The time now, just after reading.
+     *  @param bufferUs How much sound may have been waiting. */
+    public static long recordedAt(long reported, long nowUs, int samples, int rate, long bufferUs) {
+        long newest = nowUs - samples * 1000000L / rate;
+        boolean possible = reported >= 0 && reported <= newest + 50000 && reported >= newest - bufferUs - 500000;
+        return possible ? reported : newest;
+    }
+
     /** The time of the next block of this many samples. @param atUs When the microphone says it
      *  was recorded, or negative if not known (for added silence). */
     public long stamp(int samples, long atUs) {
