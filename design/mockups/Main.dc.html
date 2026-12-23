@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Camera, video mode</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit;border:0;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; background: #000; color: #fff; font-family: Inter, system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+  <div style="height: 64px; padding: 12px 16px 0; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between">
+    <button aria-label="Flash off" style="width: 44px; height: 44px; border-radius: 22px; background: rgba(255,255,255,0.08); color: #fff; display: flex; align-items: center; justify-content: center">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"></path><path d="M3 3l18 18"></path></svg>
+    </button>
+    <button style="height: 32px; padding: 0 14px; border-radius: 16px; background: rgba(255,255,255,0.08); color: {{accent}}; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; display: flex; align-items: center; gap: 6px">ELS <span style="color: rgba(255,255,255,0.7); font-weight: 500; letter-spacing: 0">Light</span></button>
+    <div style="display: flex; gap: 8px">
+      <button aria-label="Sharpness" style="width: 44px; height: 44px; border-radius: 22px; background: rgba(255,255,255,0.08); color: {{accent}}; display: flex; align-items: center; justify-content: center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 21h20z"></path><path d="M12 3v18h10z" fill="currentColor"></path></svg>
+      </button>
+      <button aria-label="More" style="width: 44px; height: 44px; border-radius: 22px; background: rgba(255,255,255,0.08); color: #fff; display: flex; align-items: center; justify-content: center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"></path></svg>
+      </button>
+    </div>
+  </div>
+
+  <div style="position: relative; width: 390px; height: 520px; background: #1b1f24; flex-shrink: 0">
+    <div style="position: absolute; inset: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr))">
+      <div style="border-right: 1px solid rgba(255,255,255,0.12); border-bottom: 1px solid rgba(255,255,255,0.12)"></div>
+      <div style="border-right: 1px solid rgba(255,255,255,0.12); border-bottom: 1px solid rgba(255,255,255,0.12)"></div>
+      <div style="border-bottom: 1px solid rgba(255,255,255,0.12)"></div>
+      <div style="border-right: 1px solid rgba(255,255,255,0.12); border-bottom: 1px solid rgba(255,255,255,0.12)"></div>
+      <div style="border-right: 1px solid rgba(255,255,255,0.12); border-bottom: 1px solid rgba(255,255,255,0.12)"></div>
+      <div style="border-bottom: 1px solid rgba(255,255,255,0.12)"></div>
+      <div style="border-right: 1px solid rgba(255,255,255,0.12)"></div>
+      <div style="border-right: 1px solid rgba(255,255,255,0.12)"></div>
+      <div></div>
+    </div>
+    <div style="position: absolute; top: 14px; left: 50%; transform: translateX(-50%); padding: 4px 10px; border-radius: 6px; background: rgba(0,0,0,0.45); font-size: 12px; font-weight: 500; color: rgba(255,255,255,0.85); font-variant-numeric: tabular-nums">1440 · 4:3 · 30</div>
+
+    <div style="position: absolute; left: 0; right: 0; bottom: 16px; display: flex; flex-direction: column; align-items: center; gap: 12px">
+      <div style="width: 300px; box-sizing: border-box; padding: 12px 16px 14px; border-radius: 16px; background: rgba(0,0,0,0.6); display: flex; flex-direction: column; gap: 8px">
+        <div style="display: flex; justify-content: space-between; align-items: baseline">
+          <label for="sharp" style="font-size: 13px; font-weight: 600; color: {{accent}}">Sharpness</label>
+          <span style="font-size: 12px; color: rgba(255,255,255,0.75)">3 · very soft sharpen</span>
+        </div>
+        <input id="sharp" type="range" min="0" max="10" value="{{sharp}}" onChange="{{setSharp}}" style="width: 100%; margin: 0; accent-color: {{accent}}">
+        <div style="display: flex; justify-content: space-between; font-size: 11px; color: rgba(255,255,255,0.6)"><span>None</span><span>Phone max</span></div>
+      </div>
+      <div style="display: flex; gap: 4px; padding: 4px; border-radius: 22px; background: rgba(0,0,0,0.45)">
+        <button style="width: 36px; height: 36px; border-radius: 18px; background: rgba(255,255,255,0.14); color: {{accent}}; font-size: 12px; font-weight: 600">1×</button>
+        <button style="width: 36px; height: 36px; border-radius: 18px; background: transparent; color: #fff; font-size: 12px; font-weight: 500">2</button>
+      </div>
+    </div>
+  </div>
+
+  <div style="height: 52px; display: flex; align-items: center; justify-content: center; gap: 24px; font-size: 13px; font-weight: 600; letter-spacing: 0.06em">
+    <span style="color: rgba(255,255,255,0.6)">HYPERLAPSE</span>
+    <span style="color: {{accent}}">VIDEO</span>
+    <span style="color: rgba(255,255,255,0.6)">PHOTO</span>
+    <span style="color: rgba(255,255,255,0.6)">NIGHT</span>
+  </div>
+
+  <div style="flex: 1; display: flex; align-items: center; justify-content: space-between; padding: 0 36px 24px">
+    <button aria-label="Open gallery" style="width: 52px; height: 52px; border-radius: 12px; background: #3a3f46; border: 2px solid rgba(255,255,255,0.85); box-sizing: border-box"></button>
+    <button aria-label="Start recording" style="width: 78px; height: 78px; border-radius: 39px; background: transparent; border: 4px solid #fff; box-sizing: border-box; display: flex; align-items: center; justify-content: center">
+      <span style="display: block; width: 60px; height: 60px; border-radius: 30px; background: #e5483b"></span>
+    </button>
+    <button aria-label="Switch camera" style="width: 52px; height: 52px; border-radius: 26px; background: rgba(255,255,255,0.1); color: #fff; display: flex; align-items: center; justify-content: center">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"></path><path d="M4 4v4h4"></path><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"></path><path d="M20 20v-4h-4"></path></svg>
+    </button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#E6B84C","options":["#E6B84C","#FFFFFF","#5AA9F0","#F08A3C"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      accent: this.props.accent ?? '#E6B84C',
+      sharp: this.state?.sharp ?? 3,
+      setSharp: (e) => this.setState({ sharp: Number(e.target.value) })
+    };
+  }
+}
+</script>
+</body>
+</html>

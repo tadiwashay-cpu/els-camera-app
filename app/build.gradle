@@ -1,0 +1,59 @@
+plugins {
+    id 'com.android.application'
+}
+
+def run = System.getenv('GITHUB_RUN_NUMBER')
+def number = run != null && run.isInteger() ? run.toInteger() : 1
+
+android {
+    namespace = 'com.elscamera.app'
+    compileSdk = 36
+
+    defaultConfig {
+        // can't be changed once the app is in a store
+        applicationId = 'com.elscamera.app'
+        minSdk = 26
+        targetSdk = 36
+        // higher with every build, so each installs over the last
+        versionCode = number
+        versionName = "0.1.${number}"
+    }
+
+    // test builds: one key for all, so they install over each other. Never for a release
+    signingConfigs {
+        debug {
+            storeFile = rootProject.file('debug.keystore')
+            storePassword = 'android'
+            keyAlias = 'androiddebugkey'
+            keyPassword = 'android'
+        }
+    }
+
+    buildTypes {
+        release {
+            // shorter names and no unused code: smaller, and harder to read when taken apart.
+            // Its signing key goes in GitHub secrets, never in the repository
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

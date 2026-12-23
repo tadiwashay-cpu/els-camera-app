@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings, accent colour</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit;border:0;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; background: #0b0b0c; color: #fff; font-family: Inter, system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden">
+  <div style="height: 64px; padding: 12px 8px 0; box-sizing: border-box; display: flex; align-items: center; gap: 4px">
+    <button aria-label="Back" style="width: 44px; height: 44px; border-radius: 22px; background: transparent; color: {{accent}}; display: flex; align-items: center; justify-content: center">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg>
+    </button>
+    <h1 style="margin: 0; font-size: 20px; font-weight: 600">Settings</h1>
+  </div>
+
+  <div style="padding: 8px 16px 24px; display: flex; flex-direction: column; gap: 20px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <div style="padding-left: 12px; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; color: rgba(255,255,255,0.6)">LOOK</div>
+      <div style="border-radius: 14px; background: #1c1c1e; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; justify-content: space-between; align-items: baseline">
+          <span style="font-size: 15px">Accent colour</span>
+          <span style="font-size: 13px; color: rgba(255,255,255,0.65)">{{pickedName}}</span>
+        </div>
+        <div style="display: flex; justify-content: space-between">
+          <sc-for list="{{swatches}}" as="s" hint-placeholder-count="6">
+            <button aria-label="{{s.name}}" onClick="{{s.pick}}" style="width: 44px; height: 44px; border-radius: 22px; background: transparent; border: 2px solid {{s.ring}}; box-sizing: border-box; display: flex; align-items: center; justify-content: center">
+              <span style="display: block; width: 32px; height: 32px; border-radius: 16px; background: {{s.hex}}"></span>
+            </button>
+          </sc-for>
+        </div>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <div style="padding-left: 12px; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; color: rgba(255,255,255,0.6)">STABILIZATION</div>
+      <div style="border-radius: 14px; background: #1c1c1e; display: flex; flex-direction: column">
+        <div style="padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+          <span style="font-size: 15px">While filming</span>
+          <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding: 2px; border-radius: 9px; background: #2c2c2e">
+            <button style="height: 32px; border-radius: 7px; background: transparent; color: rgba(255,255,255,0.75); font-size: 13px; font-weight: 500">Off</button>
+            <button style="height: 32px; border-radius: 7px; background: #636366; color: #fff; font-size: 13px; font-weight: 600">Light</button>
+            <button style="height: 32px; border-radius: 7px; background: transparent; color: rgba(255,255,255,0.75); font-size: 13px; font-weight: 500">Full</button>
+          </div>
+        </div>
+        <div style="padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+          <div style="display: flex; flex-direction: column; gap: 2px">
+            <span style="font-size: 15px">Finish after filming</span>
+            <span style="font-size: 12px; line-height: 16px; color: rgba(255,255,255,0.6)">Full ELS, smoother path, light motion blur</span>
+          </div>
+          <span style="flex-shrink: 0; width: 51px; height: 31px; border-radius: 16px; background: {{accent}}; position: relative; display: block"><span style="position: absolute; right: 2px; top: 2px; width: 27px; height: 27px; border-radius: 14px; background: #fff; display: block"></span></span>
+        </div>
+        <div style="padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px">
+          <span style="font-size: 15px">Only while charging</span>
+          <span style="flex-shrink: 0; width: 51px; height: 31px; border-radius: 16px; background: #39393d; position: relative; display: block"><span style="position: absolute; left: 2px; top: 2px; width: 27px; height: 27px; border-radius: 14px; background: #fff; display: block"></span></span>
+        </div>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <div style="padding-left: 12px; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; color: rgba(255,255,255,0.6)">VIDEO</div>
+      <div style="border-radius: 14px; background: #1c1c1e; display: flex; flex-direction: column">
+        <div style="padding: 13px 16px; display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.08)"><span style="font-size: 15px">Size</span><span style="font-size: 15px; color: rgba(255,255,255,0.6)">1440 · 4:3 · 30</span></div>
+        <div style="padding: 13px 16px; display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.08)"><span style="font-size: 15px">Default sharpness</span><span style="font-size: 15px; color: rgba(255,255,255,0.6)">3 · very soft</span></div>
+        <div style="padding: 13px 16px; display: flex; justify-content: space-between"><span style="font-size: 15px">Keep running in background</span><span style="font-size: 15px; color: {{accent}}">Set up</span></div>
+      </div>
+    </div>
+
+    <div style="padding: 0 12px; font-size: 12px; line-height: 17px; color: rgba(255,255,255,0.55)">ELS Camera · based on Open Camera by Mark Harman</div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const list = [
+      { name: 'Gold', hex: '#E6B84C' },
+      { name: 'White', hex: '#F2F2F2' },
+      { name: 'Blue', hex: '#5AA9F0' },
+      { name: 'Green', hex: '#5CC27A' },
+      { name: 'Orange', hex: '#F08A3C' },
+      { name: 'Pink', hex: '#EE7BA6' }
+    ];
+    const picked = this.state?.picked ?? 'Gold';
+    const cur = list.find((s) => s.name === picked) || list[0];
+    return {
+      accent: cur.hex,
+      pickedName: cur.name,
+      swatches: list.map((s) => ({
+        ...s,
+        ring: s.name === picked ? '#FFFFFF' : 'transparent',
+        pick: () => this.setState({ picked: s.name })
+      }))
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">ELS Camera</string>
+    <string name="start_note">The camera isn\'t here yet. This build checks that the ELS engine runs in the new app.</string>
+    <string name="els_capability_report">ELS capability report</string>
+    <string name="els_capability_collecting">Collecting camera information…</string>
+    <string name="els_capability_copy">Copy</string>
+    <string name="els_capability_share">Share</string>
+    <string name="els_capability_copied">Report copied</string>
+    <string name="els_ui_when">Stabilize</string>
+    <string name="els_ui_when_live">Live</string>
+    <string name="els_ui_when_after">After</string>
+    <string name="els_ui_when_live_desc">While filming, at every size. Videos are ready at once. Weaker phones may drop frames above 1080p.</string>
+    <string name="els_ui_when_auto_weak_desc">On this phone: while filming up to 1080p, and after filming for bigger sizes. Those videos need some time to finish.</string>
+    <string name="els_ui_when_auto_strong_desc">On this phone: while filming, so videos are ready at once. A size that turns out too slow is done after filming.</string>
+    <string name="els_ui_check_again">Check this phone again</string>
+    <string name="els_ui_check_again_desc">Runs the short speed test Auto uses.</string>
+    <string name="els_check_title">Checking your phone</string>
+    <string name="els_check_running">A short speed test, so ELS can pick how to stabilize your videos. It takes a few seconds.</string>
+    <string name="els_check_skip">Skip</string>
+    <string name="els_check_done">Your phone is set up</string>
+    <string name="els_check_weak">Up to 1080p, videos are stabilized while you film and are ready at once. Bigger sizes are stabilized after filming, which takes some time.</string>
+    <string name="els_check_strong">This phone is fast enough to stabilize videos while you film, so they are ready at once.</string>
+    <string name="els_check_suggest">Suggested video size: %1$s. You can change it at any time.</string>
+    <string name="els_check_use">Use this size</string>
+    <string name="els_check_keep">Keep my size</string>
+    <string name="els_ui_finish_after_desc">Records without live stabilization, then fully stabilizes the saved video in the background and replaces it. Slow on low-end phones.</string>
+    <string name="els_ui_motion_photo">Motion photo</string>
+    <string name="els_ui_finish_colour">Signature colour</string>
+    <string name="els_ui_finish_colour_desc">Balances light and colour in the finished video: lifts shadows, protects highlights, keeps skin natural. The original look can\'t be brought back.</string>
+    <string name="els_ui_finish_blend">Motion blend (experimental)</string>
+    <string name="els_ui_finish_blend_desc">Adds natural motion blur by following how everything in the picture moves. Finishing takes longer. Fast hands and edges may smear.</string>
+    <string name="els_ui_finish_60">60 fps (experimental)</string>
+    <string name="els_ui_finish_60_desc">Makes a new frame between every two, for smoother movement. Finishing takes about twice as long. Fast movement may look odd, and some phones can\'t play it smoothly.</string>
+    <string name="els_ui_finish_slow">Slow to 0.995×</string>
+    <string name="els_ui_finish_slow_desc">Plays the finished video and its sound a touch slower, with the pitch slightly lower.</string>
+    <string name="els_finish_keep_open">Finishing %1$d%% · keep ELS open</string>
+    <string name="els_motion_wait">Saving the motion photo…</string>
+    <string name="els_motion_none">No motion photo to play</string>
+    <string name="els_finish_channel">Stabilizing videos</string>
+    <string name="els_finish_title">ELS</string>
+    <string name="els_finish_working">Finishing stabilization</string>
+    <string name="els_finish_done">Videos stabilized</string>
+    <string name="els_finish_failed">Some videos couldn\'t be stabilized and were kept as filmed</string>
+    <string name="els_diagnostics">ELS diagnostics log</string>
+    <string name="els_diagnostics_save">Save</string>
+    <string name="els_diagnostics_clear">Clear</string>
+    <string name="els_diagnostics_saved">Saved in Downloads/ELS</string>
+    <string name="els_diagnostics_save_failed">Couldn\'t save the log</string>
+    <string name="els_diagnostics_save_old_android">Saving needs Android 10 or later: use Share or Copy</string>
+    <string name="els_diagnostics_empty">No log yet</string>
+    <string name="els_low_memory">Only %d MB of memory free: close apps running in the background for smoother video</string>
+</resources>
