@@ -25,10 +25,21 @@ none of Open Camera's code.
 - `com.elscamera.engine`: stabilization, tracking, colour, noise, motion blend, phone check.
   `ElsRenderer` sits between the camera and the video encoder: give it the encoder's surface,
   point the camera at `getInputSurface()`.
-- `com.elscamera.app`: finishing after filming (`ElsFinishService`, `ElsFinisher`), motion
-  photos, the log (`ElsDiagnostics`), the phone check's dialog. `MainActivity` is a stand-in.
+- `com.elscamera.camera`: the camera. `CameraController` (Camera2, one thread of its own),
+  `VideoRecorder` (encoder, `SoundRecorder`, writer thread), `Mp4Writer` (our own, so a video
+  survives the app being closed: `VideoRecorder.recoverAll()` at the next start), `PhotoSaver`
+  (JPEG, DNG), `MediaFiles` (gallery). `VideoPath` is where `ElsRenderer` goes in build 2.
+  Plain Java with tests: `Sizes`, `Turn`, `Zoom`, `ShutterSteps`, `ScreenLayout`, `FrameClock`,
+  `SoundClock`, `FileNames`, `Mp4Index`, `Avc`.
+- `com.elscamera.app`: the screen (`MainActivity`, `CameraLayout`, `PreviewOverlay`),
+  `SettingsActivity`, finishing after filming (`ElsFinishService`, `ElsFinisher`), motion
+  photos, the log (`ElsDiagnostics`), the phone check's dialog.
 - `design/mockups`: the approved screens (build 3). `design/logo`: the logo.
 - Java 17, no libraries so far. Tests: `./gradlew testDebugUnitTest`.
+- Without an Android SDK: compile with `javac` against Robolectric's android-all jar (Maven
+  Central; it limits downloads, so fetch it once). `aapt2` (apt) checks the resources. The screen,
+  camera and recorder can be run with Robolectric (stand-ins for its androidx.test classes, a fake
+  gallery, `ShadowCameraManager`): build 1 was checked that way, screenshots included.
 
 ## Version 1 (agreed Dec 2026)
 Video with full ELS, photos, **RAW (DNG)**, motion photos, zoom, flash, tap to focus and
@@ -80,6 +91,7 @@ Redmi 12C (MediaTek, 2.9 GB, Android 14), the weakest target:
 Other testers: Redmi Pad, OPPO, Tecno, Huawei (no Google Play: AppGallery), Samsung.
 
 ## Not proven on a phone yet (Dec 2026)
+All of build 1: written and simulated, never run on a phone.
 Carrying on after being closed, 60 fps, 0.995x, motion blend, Signature colour, motion photos
 in Xiaomi's gallery, the phone check and its limits (24 ms analysis, 14 ms graphics).
 

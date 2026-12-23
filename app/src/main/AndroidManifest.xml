@@ -21,12 +21,14 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
             android:screenOrientation="portrait">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".SettingsActivity" android:exported="false" android:label="@string/cam_settings" />
         <activity android:name=".ElsDiagnosticsActivity" android:exported="false" android:label="@string/els_diagnostics" android:theme="@android:style/Theme.DeviceDefault" />
         <activity android:name=".ElsCapabilityActivity" android:exported="false" android:label="@string/els_capability_report" android:theme="@android:style/Theme.DeviceDefault" />
         <service android:name=".ElsFinishService" android:exported="false" android:foregroundServiceType="dataSync|mediaProcessing" />
