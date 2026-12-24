@@ -119,7 +119,7 @@ public class ElsToneAdapter {
     /** The black point, gamma and lift for a frame whose darkest 1% is at or below p01, whose
      *  middle is p50 and whose brightest 0.5% is at or above p995 (all 0-1). Returns
      *  {black, gamma, lift}. */
-    static float[] targetsFor(float p01, float p50, float p995) {
+    public static float[] targetsFor(float p01, float p50, float p995) {
         float black = Math.max(0.0f, Math.min(MAX_BLACK, p01 - 0.02f));
         // the white point: only when nothing is near white
         float white = Math.max(0.001f, (p995 - black) / (1.0f - black));

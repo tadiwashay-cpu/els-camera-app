@@ -51,22 +51,26 @@ public class CameraController {
         final Dim motion;
         final int fps;
 
-        public Setup(CameraInfo camera, boolean video, Dim preview, boolean raw, Dim motion, int fps) {
+        /** How many pictures make a night photo, or 0 for normal photos. */
+        final int night;
+
+        public Setup(CameraInfo camera, boolean video, Dim preview, boolean raw, Dim motion, int night, int fps) {
             this.camera = camera;
             this.video = video;
             this.preview = preview;
-            this.raw = raw && camera.raw && !video;
-            this.motion = video || this.raw ? null : motion; // not with raw: too many pictures at once
+            this.night = video || !camera.canNight() ? 0 : night;
+            this.raw = raw && camera.raw && !video && this.night == 0;
+            this.motion = video || this.raw || this.night > 0 ? null : motion; // not with raw: too many pictures at once
             this.fps = fps;
         }
 
         boolean same(Setup s) {
-            return s != null && s.camera == camera && s.video == video && s.raw == raw && s.fps == fps && java.util.Objects.equals(motion, s.motion) && preview.equals(s.preview);
+            return s != null && s.camera == camera && s.video == video && s.raw == raw && s.night == night && s.fps == fps && java.util.Objects.equals(motion, s.motion) && preview.equals(s.preview);
         }
 
         @Override
         public String toString() {
-            return "camera " + camera.id + (video ? ", video" : ", photo") + ", preview " + preview + (raw ? ", raw" : "") + (motion != null ? ", motion " + motion : "");
+            return "camera " + camera.id + (video ? ", video" : ", photo") + ", preview " + preview + (raw ? ", raw" : "") + (motion != null ? ", motion " + motion : "") + (night > 0 ? ", night" : "");
         }
     }
 
@@ -81,6 +85,9 @@ public class CameraController {
 
         /** RAW can't be used with this camera after all. */
         void rawFailed();
+
+        /** Nor night photos: normal ones are taken. */
+        void nightFailed();
 
         /** Nor motion photos. */
         void motionFailed();
@@ -139,8 +146,12 @@ public class CameraController {
         private boolean closing;
 
         Reader(Dim size, int format) {
+            this(size, format, 2);
+        }
+
+        Reader(Dim size, int format, int most) {
             this.size = size;
-            reader = ImageReader.newInstance(size.width, size.height, format, 2);
+            reader = ImageReader.newInstance(size.width, size.height, format, most);
         }
 
         synchronized int held() {
@@ -175,6 +186,8 @@ public class CameraController {
         Image rawImage;
         TotalCaptureResult result;
         ElsMotionRecorder.Clip clip;
+        final ArrayList<NightMerge.Frame> pictures = new ArrayList<>(); // of a night photo
+        int pictureCount;
 
         Shot(CameraInfo camera, String name, int turn, boolean raw, ShutterSteps steps) {
             this.camera = camera;
@@ -207,7 +220,7 @@ public class CameraController {
     private Reader jpegReader, rawReader;
     private final ArrayList<Reader> oldReaders = new ArrayList<>();
     private int smaller; // how often the photo size had to be made smaller
-    private boolean rawBroken, motionBroken;
+    private boolean rawBroken, motionBroken, nightBroken;
     private ElsMotionRecorder motion;
     private final ArrayList<ElsMotionRecorder> oldMotions = new ArrayList<>();
     private Surface videoTarget;
@@ -261,7 +274,7 @@ public class CameraController {
             lastCamera = setup.camera;
             zoom = newZoom = 1.0f;
             smaller = 0;
-            rawBroken = motionBroken = false;
+            rawBroken = motionBroken = nightBroken = false;
             manual = Manual.AUTO; // the other camera has other values
             lowLight.reset();
             main.post(() -> listener.frameRate(setup.fps));
@@ -351,6 +364,38 @@ public class CameraController {
             plainPicture = on;
             repeat();
         });
+    }
+
+    private volatile VideoRecorder faceSink;
+    private boolean findFaces;
+
+    /** Tells this recorder where faces are, from now on. Null for none. */
+    public void setFaceSink(final VideoRecorder r) {
+        faceSink = r;
+        handler.post(() -> {
+            findFaces = r != null;
+            // with the next request
+        });
+    }
+
+    private void lookForFaces(TotalCaptureResult result, Long time) {
+        VideoRecorder r = faceSink;
+        android.hardware.camera2.params.Face[] found = r != null ? result.get(CaptureResult.STATISTICS_FACES) : null;
+        if( found == null || found.length == 0 || time == null || wanted == null )
+            return;
+        Rect best = null;
+        for(android.hardware.camera2.params.Face f : found) {
+            Rect b = f.getBounds();
+            if( b != null && (best == null || b.width() * b.height() > best.width() * best.height()) )
+                best = b;
+        }
+        CameraInfo c = wanted.camera;
+        if( best == null || c.sensorWidth <= 0 )
+            return;
+        // Android gives places on the sensor, or on what the zoom leaves of it
+        int[] crop = Zoom.crop(c.sensorWidth, c.sensorHeight, c.zoomRatio ? 1.0f : zoom), shown = Zoom.shown(crop, wanted.preview.ratio());
+        float w = shown[2] - shown[0], h = shown[3] - shown[1];
+        r.face(time, (best.exactCenterX() - shown[0]) / w, (best.exactCenterY() - shown[1]) / h, best.width() / w);
     }
 
     private volatile Manual manual = Manual.AUTO;
@@ -542,7 +587,8 @@ public class CameraController {
             CameraInfo c = wanted.camera;
             int afMode = c.focusMode(false, focusArea != null);
             boolean focus = afMode != CameraMetadata.CONTROL_AF_MODE_OFF && focusArea == null && manual.focus == null;
-            boolean measures = !manual.isExposed() && c.flash && c.measuresForFlash();
+            boolean night = wanted.night > 0 && !nightBroken;
+            boolean measures = !night && !manual.isExposed() && c.flash && c.measuresForFlash();
             shot = new Shot(c, name, turn, rawReader != null, new ShutterSteps(focus, measures && flash == FLASH_ON, measures && flash == FLASH_AUTO));
             ElsDiagnostics.event("photo " + name + ": turn " + turn + ", " + jpegReader.size + (shot.raw ? " and raw" : "")
                     + ", flash " + flash + ", zoom " + zoom + ", focus state " + afState + ", light state " + aeState);
@@ -794,6 +840,11 @@ public class CameraController {
             if( film ) {
                 targets.add(videoTarget);
             }
+            else if( setup.night > 0 && !nightBroken ) {
+                jpegReader = new Reader(setup.camera.nightSize, ImageFormat.YUV_420_888, 3);
+                jpegReader.reader.setOnImageAvailableListener(this::onNight, handler);
+                targets.add(jpegReader.reader.getSurface());
+            }
             else if( !setup.video ) {
                 Dim size = photoSize(setup.camera);
                 jpegReader = new Reader(size, ImageFormat.JPEG);
@@ -861,6 +912,11 @@ public class CameraController {
             main.post(() -> listener.videoFailed(true));
             startSession();
         }
+        else if( wanted.night > 0 && !nightBroken ) {
+            nightBroken = true;
+            main.post(listener::nightFailed);
+            startSession();
+        }
         else if( motion != null ) {
             motionBroken = true;
             main.post(listener::motionFailed);
@@ -914,6 +970,8 @@ public class CameraController {
             b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF); // ELS does that
         if( wanted.video && plainPicture && c.canTurnOffSharpening() )
             b.set(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_OFF);
+        if( findFaces && c.faceMode )
+            b.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE);
         byHand(b, c, still);
         float z = Zoom.limit(zoom, c.zoomMin, c.zoomMax);
         if( c.zoomRatio && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R ) {
@@ -1033,6 +1091,8 @@ public class CameraController {
                 previewSince = -1;
                 ElsDiagnostics.event("light in the preview: " + getLight());
             }
+            if( videoTarget != null )
+                lookForFaces(result, time);
             watchLight(result);
             Long readout = result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW);
             readoutNs = readout != null ? readout : 0;
@@ -1102,7 +1162,98 @@ public class CameraController {
         }
     }
 
+    /** Several pictures as fast as the camera can, each with more light than the preview has. */
+    private void shootNight() {
+        final Shot mine = shot;
+        mine.shooting = true;
+        mine.pictureCount = wanted.night;
+        try {
+            CaptureRequest.Builder b = request(CameraDevice.TEMPLATE_STILL_CAPTURE);
+            b.addTarget(jpegReader.reader.getSurface());
+            b.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_OFF);
+            CameraInfo c = wanted.camera;
+            if( !manual.isExposed() && c.canExpose && autoTimeNs > 0 && autoIso > 0 ) {
+                long[] e = NightLight.exposure(autoTimeNs, autoIso, c.timeMin, c.timeMax, c.isoMin, c.isoMax);
+                b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF);
+                b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, e[0]);
+                b.set(CaptureRequest.SENSOR_SENSITIVITY, (int)e[1]);
+                b.set(CaptureRequest.SENSOR_FRAME_DURATION, e[0]);
+                ElsDiagnostics.event("night photo: " + autoTimeNs / 1000 + " us iso " + autoIso + " in the preview, " + e[0] / 1000 + " us iso " + e[1] + " for the photo");
+            }
+            else {
+                b.set(CaptureRequest.CONTROL_AE_MODE, manual.isExposed() ? CameraMetadata.CONTROL_AE_MODE_OFF : CameraMetadata.CONTROL_AE_MODE_ON);
+            }
+            ArrayList<CaptureRequest> list = new ArrayList<>();
+            for(int i = 0; i < mine.pictureCount; i++)
+                list.add(b.build());
+            session.captureBurst(list, new CameraCaptureSession.CaptureCallback() {
+                private boolean begun;
+
+                @Override
+                public void onCaptureStarted(CameraCaptureSession s, CaptureRequest request, long timestamp, long frame) {
+                    if( !begun )
+                        main.post(listener::photoExposed);
+                    begun = true;
+                }
+
+                @Override
+                public void onCaptureSequenceCompleted(CameraCaptureSession s, int id, long frame) {
+                    // the last pictures may still be on their way; some may have failed
+                    handler.postDelayed(() -> nightOver(mine), 1500);
+                }
+
+                @Override
+                public void onCaptureSequenceAborted(CameraCaptureSession s, int id) {
+                    handler.post(() -> nightOver(mine));
+                }
+            }, handler);
+        }
+        catch(CameraAccessException | RuntimeException e) {
+            ElsDiagnostics.error("night photo request", e);
+            photoFailed("the camera refused", true);
+        }
+    }
+
+    private void onNight(ImageReader r) {
+        NightMerge.Frame f = null;
+        try( Image image = r.acquireNextImage() ) {
+            if( image == null )
+                return;
+            if( shot != null && shot.shooting && jpegReader != null && r == jpegReader.reader && shot.pictures.size() < shot.pictureCount )
+                f = NightLight.copy(image);
+        }
+        catch(RuntimeException | OutOfMemoryError e) {
+            ElsDiagnostics.error("reading a night picture", e);
+            if( shot != null )
+                shot.pictureCount = Math.max(1, shot.pictures.size()); // with those there are
+        }
+        if( shot == null )
+            return;
+        if( f != null )
+            shot.pictures.add(f);
+        if( shot.pictures.size() >= shot.pictureCount )
+            nightOver(shot);
+    }
+
+    private void nightOver(Shot s) {
+        if( s != shot || jpegReader == null )
+            return;
+        if( s.pictures.isEmpty() ) {
+            photoFailed("no pictures came", true);
+            return;
+        }
+        s.jpeg = true;
+        ElsDiagnostics.event("night photo: " + s.pictures.size() + " of " + wanted.night + " pictures after " + (SystemClock.elapsedRealtime() - s.start) + " ms");
+        PhotoSaver.night(app, s.name, jpegReader.size, new ArrayList<>(s.pictures), Turn.exif(s.turn), listener::photoSaved);
+        s.pictures.clear();
+        photoOver(null, true);
+    }
+
     private void shoot() {
+        if( wanted.night > 0 && !nightBroken ) {
+            shootNight();
+            return;
+        }
         final Shot mine = shot;
         mine.shooting = true;
         try {

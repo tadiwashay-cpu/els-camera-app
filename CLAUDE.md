@@ -43,6 +43,14 @@ none of Open Camera's code.
   VIDEO, PHOTO. `Plan.extra` carries slow, lapse and gimbal to the finishing. By hand:
   `Manual`, `ManualPanel`. `PreviewWatcher` copies the preview (PixelCopy) for `PictureTools`
   (histogram, zebras, peaking). `WindFilter`. Flat colours: `ElsRenderer.PREF_FLAT`.
+- Build 7: night photos (`NightLight` exposes and copies, `NightMerge` lines up and mixes 6-8
+  pictures of up to 8 MP, saved by `PhotoSaver.night`); 9:16 cut when finishing (`FaceTrack`, faces
+  from the camera's own detector, kept in files/els_faces); `VoiceFilter`; level bar while
+  filming; hyperlapse from 2x. Night, RAW and motion photos exclude each other.
+- 60 fps and motion blend (`ElsMotionBlend`): the owner saw torn edges. Now the halfway frame
+  has its own movement (`HALF_FLOW`: of the movements nearby, the one that makes both frames
+  agree), and what can't be trusted fades softly (`TRUST`, `SOFTEN`), never with a hard edge.
+  Checked by hiding every second frame of the owner's videos: badly wrong pixels 1.9% -> 0.6%.
 - `design/mockups`: the approved screens (build 3). `design/logo`: the logo.
 - Java 17, no libraries so far. Tests: `./gradlew testDebugUnitTest`.
 - Without an Android SDK: compile with `javac` against Robolectric's android-all jar (Maven
@@ -129,10 +137,11 @@ front camera, long videos, a video cut off and recovered, leaving the app while 
 Seen working in logs: motion photos (0.1.4), 60 fps, motion blend, Signature colour, 0.995x, dark
 brightening when finishing. Not yet: sharpening, motion photos in Xiaomi's gallery, "Only while
 charging", 20 fps in the dark, the tablet, and all of build 6: settings by hand, slow motion,
-time-lapse, gimbal, histogram, zebras, peaking (PixelCopy may give a turned picture on some
+time-lapse, gimbal, all of build 7, histogram, zebras, peaking (PixelCopy may give a turned picture on some
 phones), flat colours, wind, less ghosting.
 
 ## Ideas for later
-GPU tracking while filming; face-aware framing; a level horizon and less footstep bob when
+From the talk about other apps, not done: HEVC where it suits, 50 MP photos where offered, a
+180-degree shutter lock. GPU tracking while filming; a level horizon and less footstep bob when
 finishing (needs gravity stored with the video); true 120 fps slow motion where the camera has
 it (see "high speed" in the log).

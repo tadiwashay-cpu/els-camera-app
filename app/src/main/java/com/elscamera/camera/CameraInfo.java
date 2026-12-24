@@ -39,6 +39,8 @@ public final class CameraInfo {
     public final CameraCharacteristics characteristics;
     final List<Dim> photos, previews;
     final Dim rawSize;
+    /** For night photos: at most about 8 million pixels, as several are held at once. Or null. */
+    final Dim nightSize;
     final int[][] fpsRanges;
     private final int[] focusModes, stabilizeModes, sharpenModes;
     private final StreamConfigurationMap map;
@@ -50,6 +52,8 @@ public final class CameraInfo {
     public final float nearest;
     public final boolean canExpose, canFocus;
     private final int[] whites;
+    /** Whether the camera finds faces by itself. */
+    final boolean faceMode;
 
     private CameraInfo(String id, CameraCharacteristics c) {
         this.id = id;
@@ -130,6 +134,9 @@ public final class CameraInfo {
             }
         }
         rawSize = biggest;
+        nightSize = Sizes.photoUpTo(dims(map != null ? map.getOutputSizes(ImageFormat.YUV_420_888) : null), 8500000);
+        faceMode = c.get(CameraCharacteristics.STATISTICS_INFO_MAX_FACE_COUNT) != null && c.get(CameraCharacteristics.STATISTICS_INFO_MAX_FACE_COUNT) > 0
+                && has(or(c.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES)), CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE);
         raw = biggest != null;
     }
 
@@ -262,6 +269,10 @@ public final class CameraInfo {
         return level != CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY;
     }
 
+    public boolean canNight() {
+        return nightSize != null && nightSize.pixels() >= 1500000;
+    }
+
     /** The kinds of light the user can choose from, automatic (0) first. */
     public int[] whiteModes() {
         int n = 1;
@@ -306,6 +317,7 @@ public final class CameraInfo {
         catch(RuntimeException e) {
             sb.append(", high speed not known");
         }
+        sb.append(", night photos ").append(nightSize).append(", finds faces ").append(faceMode ? "yes" : "no");
         sb.append(", previews ").append(previews).append(", videos");
         for(Dim d : videos) {
             if( d.shortSide() >= 720 )

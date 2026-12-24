@@ -30,12 +30,14 @@ public class ElsFinishPost {
     private final FloatBuffer quad;
     private final int slots;
     private final int[] scene, sceneFbo;
-    private int greyFirst, greyNext, flow, smooth, check, spread;
+    private int greyFirst, greyNext, search, flow, smooth, check, spread, blendTrust, speed, soften;
+    private int halfFlow, halfFlowAgain, halfSmooth, trust;
     private final int last, halfway;
     private final int flowWidth, flowHeight;
     private final int[][] grey = new int[2][LEVELS];
     private final int[] flowA = new int[LEVELS], flowB = new int[LEVELS];
-    private int checked, spreadTexture, workFbo;
+    private int checked, spreadTexture, searched, speedTexture, rawTrust, blendTrustTexture, workFbo;
+    private int halfA, halfB, halfTrust; // for the halfway frames
     private int gridTexture;
     private byte[] uploadedGrid;
 
@@ -82,8 +84,20 @@ public class ElsFinishPost {
             greyNext = program(ElsMotionBlend.GREY_NEXT);
             flow = program(ElsMotionBlend.FLOW);
             smooth = program(ElsMotionBlend.SMOOTH);
-            check = program(ElsMotionBlend.CHECK);
-            spread = program(ElsMotionBlend.SPREAD);
+            search = program(ElsMotionBlend.SEARCH);
+            soften = program(ElsMotionBlend.SOFTEN);
+            if( blend ) {
+                check = program(ElsMotionBlend.CHECK);
+                spread = program(ElsMotionBlend.SPREAD);
+                blendTrust = program(ElsMotionBlend.BLEND_TRUST);
+                speed = program(ElsMotionBlend.SPEED);
+            }
+            if( halfwayFrames ) {
+                halfFlow = program(ElsMotionBlend.HALF_FLOW);
+                halfFlowAgain = program(ElsMotionBlend.HALF_FLOW_AGAIN);
+                halfSmooth = program(ElsMotionBlend.HALF_SMOOTH);
+                trust = program(ElsMotionBlend.TRUST);
+            }
             for(int l = 0; l < LEVELS; l++) {
                 int w = flowWidth >> l, h = flowHeight >> l;
                 grey[0][l] = texture(w, h, GLES20.GL_LINEAR);
@@ -91,8 +105,19 @@ public class ElsFinishPost {
                 flowA[l] = texture(w, h, GLES20.GL_NEAREST);
                 flowB[l] = texture(w, h, GLES20.GL_NEAREST);
             }
-            checked = texture(flowWidth, flowHeight, GLES20.GL_NEAREST);
-            spreadTexture = texture(flowWidth, flowHeight, GLES20.GL_NEAREST);
+            searched = texture(flowWidth >> (LEVELS - 1), flowHeight >> (LEVELS - 1), GLES20.GL_NEAREST);
+            rawTrust = texture(flowWidth, flowHeight, GLES20.GL_LINEAR);
+            if( blend ) {
+                checked = texture(flowWidth, flowHeight, GLES20.GL_NEAREST);
+                spreadTexture = texture(flowWidth, flowHeight, GLES20.GL_NEAREST);
+                speedTexture = texture(flowWidth, flowHeight, GLES20.GL_LINEAR);
+                blendTrustTexture = texture(flowWidth, flowHeight, GLES20.GL_LINEAR);
+            }
+            if( halfwayFrames ) {
+                halfA = texture(flowWidth, flowHeight, GLES20.GL_NEAREST);
+                halfB = texture(flowWidth, flowHeight, GLES20.GL_NEAREST);
+                halfTrust = texture(flowWidth, flowHeight, GLES20.GL_LINEAR);
+            }
             int[] id = new int[1];
             GLES20.glGenFramebuffers(1, id, 0);
             workFbo = id[0];
@@ -103,6 +128,14 @@ public class ElsFinishPost {
         int error = GLES20.glGetError();
         if( error != GLES20.GL_NO_ERROR )
             throw new RuntimeException("OpenGL error " + error);
+    }
+
+    private int viewX, viewY;
+
+    /** Where the whole picture goes on the output, if that only shows a part. */
+    public void setView(int x, int y) {
+        viewX = x;
+        viewY = y;
     }
 
     /** The framebuffer to draw stabilized frame index into (full size). */
@@ -131,12 +164,13 @@ public class ElsFinishPost {
         if( moving )
             measureFlow(grey[index % 2], grey[(index + 1) % 2]);
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
-        GLES20.glViewport(0, 0, width, height);
+        GLES20.glViewport(viewX, viewY, width, height);
         GLES20.glUseProgram(last);
         bind(last, 0, "sScene", scene[index % slots]);
         if( blend ) {
-            bind(last, 1, "sFlow", checked);
+            bind(last, 1, "sSpeed", speedTexture);
             bind(last, 2, "sSpread", spreadTexture);
+            bind(last, 4, "sTrust", blendTrustTexture);
             GLES20.glUniform2f(loc(last, "uFlowSize"), flowWidth, flowHeight);
             GLES20.glUniform2f(loc(last, "uFull"), width, height);
             GLES20.glUniform1f(loc(last, "uBlend"), moving ? 1.0f : 0.0f);
@@ -147,10 +181,11 @@ public class ElsFinishPost {
     /** Draws the frame halfway between frame index and the next, right after draw(index, true). */
     public void drawHalfway(int index) {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
-        GLES20.glViewport(0, 0, width, height);
+        GLES20.glViewport(viewX, viewY, width, height);
         GLES20.glUseProgram(halfway);
         bind(halfway, 0, "sScene", scene[index % slots]);
-        bind(halfway, 1, "sFlow", checked);
+        bind(halfway, 1, "sFlow", halfA);
+        bind(halfway, 4, "sTrust", halfTrust);
         bind(halfway, 2, "sAfter", scene[(index + 1) % slots]);
         GLES20.glUniform2f(loc(halfway, "uFlowSize"), flowWidth, flowHeight);
         GLES20.glUniform1f(loc(halfway, "uBlend"), blend ? 1.0f : 0.0f);
@@ -189,24 +224,46 @@ public class ElsFinishPost {
     }
 
     private void measureFlow(int[] cur, int[] next) {
+        int top = LEVELS - 1;
+        begin(search, searched, flowWidth >> top, flowHeight >> top);
+        bind(search, 0, "sCur", cur[top]);
+        bind(search, 1, "sNext", next[top]);
+        GLES20.glUniform2f(loc(search, "uSize"), flowWidth >> top, flowHeight >> top);
+        drawQuad(search);
         for(int l = LEVELS - 1; l >= 0; l--) {
             int w = flowWidth >> l, h = flowHeight >> l;
             boolean init = l < LEVELS - 1;
             begin(flow, flowA[l], w, h);
             bind(flow, 0, "sCur", cur[l]);
             bind(flow, 1, "sNext", next[l]);
-            bind(flow, 2, "sInit", init ? flowB[l + 1] : cur[l]);
+            bind(flow, 2, "sInit", init ? flowB[l + 1] : searched);
             GLES20.glUniform2f(loc(flow, "uSize"), w, h);
-            GLES20.glUniform2f(loc(flow, "uInitSize"), w / 2, h / 2);
-            GLES20.glUniform1f(loc(flow, "uHasInit"), init ? 1.0f : 0.0f);
+            GLES20.glUniform2f(loc(flow, "uInitSize"), init ? w / 2 : w, init ? h / 2 : h);
+            GLES20.glUniform1f(loc(flow, "uHasInit"), 1.0f);
             drawQuad(flow);
             fromFlow(smooth, flowB[l], cur[l], next[l], flowA[l], w, h);
         }
-        fromFlow(check, checked, cur[0], next[0], flowB[0], flowWidth, flowHeight);
-        begin(spread, spreadTexture, flowWidth, flowHeight);
-        bind(spread, 0, "sFlow", checked);
-        GLES20.glUniform2f(loc(spread, "uSize"), flowWidth, flowHeight);
-        drawQuad(spread);
+        if( blend ) {
+            fromFlow(check, checked, cur[0], next[0], flowB[0], flowWidth, flowHeight);
+            fromFlow(spread, spreadTexture, cur[0], next[0], checked, flowWidth, flowHeight);
+            fromFlow(speed, speedTexture, cur[0], next[0], checked, flowWidth, flowHeight);
+            fromFlow(blendTrust, rawTrust, cur[0], next[0], flowB[0], flowWidth, flowHeight);
+            soften(blendTrustTexture);
+        }
+        if( halfway != 0 ) {
+            fromFlow(halfFlow, halfA, cur[0], next[0], flowB[0], flowWidth, flowHeight);
+            fromFlow(halfFlowAgain, halfB, cur[0], next[0], halfA, flowWidth, flowHeight);
+            fromFlow(halfSmooth, halfA, cur[0], next[0], halfB, flowWidth, flowHeight);
+            fromFlow(trust, rawTrust, cur[0], next[0], halfA, flowWidth, flowHeight);
+            soften(halfTrust);
+        }
+    }
+
+    private void soften(int target) {
+        begin(soften, target, flowWidth, flowHeight);
+        bind(soften, 0, "sTex", rawTrust);
+        GLES20.glUniform2f(loc(soften, "uSize"), flowWidth, flowHeight);
+        drawQuad(soften);
     }
 
     private void fromFlow(int program, int target, int cur, int next, int flowTexture, int w, int h) {

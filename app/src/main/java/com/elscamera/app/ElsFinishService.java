@@ -81,6 +81,43 @@ public class ElsFinishService extends Service {
         start(context);
     }
 
+    private static File facesFile(Context context, String video) {
+        return new File(new File(context.getFilesDir(), "els_faces"), Integer.toHexString(video.hashCode()) + ".txt");
+    }
+
+    /** Keeps where faces were in a video until it is finished. Before enqueue(). */
+    public static void keepFaces(Context context, Uri uri, com.elscamera.camera.FaceTrack faces) {
+        File file = facesFile(context, uri.toString()), dir = file.getParentFile();
+        if( !dir.isDirectory() && !dir.mkdirs() )
+            return;
+        File[] old = dir.listFiles();
+        if( old != null && old.length > 40 ) { // of videos that were never finished
+            for(File f : old)
+                f.delete();
+        }
+        try( java.io.FileOutputStream out = new java.io.FileOutputStream(file) ) {
+            out.write(faces.write().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        }
+        catch(IOException e) {
+            ElsDiagnostics.error("keeping the faces", e); // the cut stays in the middle
+        }
+    }
+
+    private com.elscamera.camera.FaceTrack faces(String video) {
+        File file = facesFile(this, video);
+        if( file.length() > 0 && file.length() < 20000000 ) {
+            byte[] all = new byte[(int)file.length()];
+            try( java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(file)) ) {
+                in.readFully(all);
+                return com.elscamera.camera.FaceTrack.read(new String(all, java.nio.charset.StandardCharsets.US_ASCII));
+            }
+            catch(IOException e) {
+                ElsDiagnostics.error("reading the faces", e);
+            }
+        }
+        return new com.elscamera.camera.FaceTrack();
+    }
+
     /** Whether a video is being recorded now. Finishing at the same time needs a second video
      *  decoder, encoder and set of frames: on a 3 GB phone Android then closes ELS in the middle
      *  of the recording (seen twice on the 12C). */
@@ -362,6 +399,7 @@ public class ElsFinishService extends Service {
                 }
                 if( !interrupted )
                     deleteAll(jobDir(entry.split("\\|")[0]));
+                    facesFile(this, entry.split("\\|")[0]).delete();
                 if( !ok && interrupted ) {
                     // stopped for a recording (or by Android): not a try. It stays in the queue
                     synchronized( queueLock ) {
@@ -577,6 +615,8 @@ public class ElsFinishService extends Service {
             ElsFinisher finisher = new ElsFinisher(this, uri, focal, crop, rollingShutter, job, out);
             finisher.setNoiseCleaning(!lapse && prefs.getBoolean(ElsFinisher.PREF_NR, true)); // a time-lapse's frames are too different
             finisher.setCalm(lapse || extra.contains(Plan.GIMBAL));
+            if( prefs.getBoolean(ElsFinisher.PREF_TALL, false) )
+                finisher.setTall(faces(parts[0]));
             finisher.setFlat(prefs.getBoolean(ElsRenderer.PREF_FLAT, false));
             if( parts.length > 4 )
                 finisher.setSharpness(parseInt(parts[4]));

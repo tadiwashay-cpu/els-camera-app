@@ -39,9 +39,21 @@ final class SoundRecorder extends Thread {
     private int rate, channels;
     private boolean ended;
     private final boolean lessWind;
+    private boolean voice; // see VoiceFilter
+    private volatile float loud;
+
+    /** How loud it is now, 0 to 1. */
+    float getLoud() {
+        return silenced ? 0.0f : loud;
+    }
 
     /** @param lessWind See WindFilter. */
-    SoundRecorder(Sink sink, boolean lessWind) {
+    SoundRecorder(Sink sink, boolean lessWind, boolean voice) {
+        this(sink, lessWind);
+        this.voice = voice;
+    }
+
+    private SoundRecorder(Sink sink, boolean lessWind) {
         super("ElsSound");
         this.lessWind = lessWind;
         this.sink = sink;
@@ -140,6 +152,7 @@ final class SoundRecorder extends Thread {
         long bufferUs = mic.getBufferSizeInFrames() * 1000000L / rate;
         boolean trusted = true;
         String problem = null;
+        VoiceFilter clear = voice ? new VoiceFilter(rate, channels) : null;
         WindFilter wind = lessWind ? new WindFilter(rate, channels) : null;
         while( !stopping ) {
             int n = mic.read(block, 0, block.length);
@@ -150,11 +163,14 @@ final class SoundRecorder extends Thread {
             int samples = n / (2 * channels);
             if( samples == 0 )
                 continue;
+            int most = 0;
             for(int i = 1; i < n; i += 8) { // loud enough for the log: every fourth value
                 int v = Math.abs((block[i] << 8) | (block[i - 1] & 0xff));
                 if( v > peak )
                     peak = v;
+                most = Math.max(most, v);
             }
+            loud = Math.max(most / 32768.0f, loud * 0.85f);
             // when the first of these samples was heard
             long readAt = System.nanoTime() / 1000, reported = -1;
             if( trusted && mic.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS && stamp.nanoTime > 0 )
@@ -176,6 +192,8 @@ final class SoundRecorder extends Thread {
             }
             if( wind != null )
                 wind.apply(block, samples);
+            if( clear != null )
+                clear.apply(block, samples);
             encode(block, samples, clock.stamp(samples, at));
             if( blocks++ % 50 == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ) {
                 android.media.AudioRecordingConfiguration c = mic.getActiveRecordingConfiguration();

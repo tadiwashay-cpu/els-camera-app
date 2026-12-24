@@ -106,6 +106,35 @@ class PreviewOverlay extends View {
     private android.graphics.Bitmap marks;
     private final android.graphics.Rect whole = new android.graphics.Rect();
 
+    private float loud = -1;
+    private boolean tall;
+
+    /** How loud it is, 0 to 1, or -1 to show nothing. */
+    void setLoud(float loud) {
+        if( this.loud == loud )
+            return;
+        this.loud = loud;
+        invalidate();
+    }
+
+    /** Whether to show the part of the preview a 9:16 video keeps. */
+    void setTall(boolean tall) {
+        this.tall = tall;
+        invalidate();
+    }
+
+    private void drawLoud(Canvas c) {
+        if( loud < 0 )
+            return;
+        // in steps of loudness as heard: from -48 dB
+        float part = Math.max(0, Math.min(1, 1 + (float)(20 * Math.log10(Math.max(1e-5, loud))) / 48)), w = 96 * dp, l = 12 * dp, t = (histogram != null ? 68 : 14) * dp;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0x80000000);
+        c.drawRoundRect(l, t, l + w, t + 6 * dp, 3 * dp, 3 * dp, paint);
+        paint.setColor(loud > 0.95f ? 0xffe5483b : 0xd9ffffff); // red: too loud
+        c.drawRoundRect(l, t, l + w * part, t + 6 * dp, 3 * dp, 3 * dp, paint);
+    }
+
     /** What PreviewWatcher found; null for nothing. */
     void setTools(float[] histogram, android.graphics.Bitmap marks) {
         if( histogram == null && marks == null && this.histogram == null && this.marks == null )
@@ -193,6 +222,14 @@ class PreviewOverlay extends View {
     protected void onDraw(Canvas c) {
         float w = getWidth(), h = getHeight();
         drawTools(c);
+        drawLoud(c);
+        float side = Math.min(w, h * 9 / 16);
+        if( tall && side < w - 2 * dp && h > w ) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x59000000);
+            c.drawRect(0, 0, (w - side) / 2, h, paint);
+            c.drawRect((w + side) / 2, 0, w, h, paint);
+        }
         if( grid ) {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(Math.max(1, dp * 0.75f));

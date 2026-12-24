@@ -112,9 +112,9 @@ public class MainActivity extends Activity implements CameraController.Listener,
     private static final int NORMAL = 0, SLOW = 1, LAPSE = 2;
     private int kind = NORMAL;
     /** How much faster a time-lapse plays. */
-    private static final int[] FASTER = {5, 15, 30, 60, 120, 300};
+    private static final int[] FASTER = {2, 4, 8, 15, 30, 60, 120, 300};
     private TextView slowName, lapseName;
-    private ImageView byHand;
+    private ImageView byHand, nightButton;
     private ManualPanel manualPanel;
     private PreviewWatcher watcher;
     private int device, display; // how the phone and the screen are turned (see Turn)
@@ -381,6 +381,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         controller.setManual(manualPanel.get());
         watcher.set(prefs.getBoolean(Prefs.HISTOGRAM, false), prefs.getBoolean(Prefs.ZEBRA, false), prefs.getBoolean(Prefs.PEAKING, false), accent);
         overlay.setGrid(prefs.getBoolean(Prefs.GRID, true));
+        overlay.setTall(video && prefs.getBoolean(ElsFinisher.PREF_TALL, false));
         List<Dim> sizes = camera.videoSizes(Prefs.failedSizes(this, camera.id));
         videoSize = Sizes.pickVideo(sizes, Dim.parse(prefs.getString(Prefs.VIDEO_SIZE, null)));
         if( video && !prefs.getBoolean(ElsPhoneCheck.PREF_DONE, false) ) {
@@ -394,7 +395,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         double ratio = video && videoSize != null ? videoSize.ratio() : Sizes.photo(camera.photoSizes()).ratio();
         int shortSide = Math.min(getResources().getDisplayMetrics().widthPixels, getResources().getDisplayMetrics().heightPixels);
         Dim size = Sizes.preview(camera.previewSizes(), ratio, shortSide);
-        setup = new CameraController.Setup(camera, video, size, prefs.getBoolean(Prefs.RAW, false), motionSize(ratio), FPS);
+        setup = new CameraController.Setup(camera, video, size, prefs.getBoolean(Prefs.RAW, false), motionSize(ratio), prefs.getBoolean(Prefs.NIGHT, false) ? (ElsPhoneCheck.isWeak(this) ? 6 : 8) : 0, FPS);
         controller.setFlash(flashMode);
         controller.setTorch(torch && video);
         // 60 fps is made from 30
@@ -431,19 +432,29 @@ public class MainActivity extends Activity implements CameraController.Listener,
     }
 
     private void switchMotion() {
+        photoKind(Prefs.MOTION, !motionOn());
+    }
+
+    /** Motion, raw and night photos: one at a time. */
+    private void photoKind(String key, boolean on) {
         if( busy() || camera == null )
             return;
-        boolean on = !motionOn();
-        SharedPreferences.Editor e = prefs.edit().putBoolean(Prefs.MOTION, on);
-        if( on )
-            e.putBoolean(Prefs.RAW, false); // one or the other
-        e.apply();
-        ElsDiagnostics.event("motion photos " + (on ? "on" : "off"));
+        SharedPreferences.Editor e = prefs.edit();
+        for(String k : new String[]{Prefs.MOTION, Prefs.RAW, Prefs.NIGHT}) {
+            if( on )
+                e.putBoolean(k, k.equals(key));
+        }
+        e.putBoolean(key, on).apply();
+        ElsDiagnostics.event(key + " " + (on ? "on" : "off"));
         apply();
     }
 
+    private boolean nightOn() {
+        return prefs.getBoolean(Prefs.NIGHT, false) && camera != null && camera.canNight();
+    }
+
     private boolean motionOn() {
-        return prefs.getBoolean(Prefs.MOTION, false) && !(camera != null && camera.raw && prefs.getBoolean(Prefs.RAW, false));
+        return prefs.getBoolean(Prefs.MOTION, false) && !nightOn() && !(camera != null && camera.raw && prefs.getBoolean(Prefs.RAW, false));
     }
 
     private void shapePreview() {
@@ -530,6 +541,11 @@ public class MainActivity extends Activity implements CameraController.Listener,
     }
 
     @Override
+    public void nightFailed() {
+        say(getString(R.string.cam_night_failed));
+    }
+
+    @Override
     public void motionFailed() {
         say(getString(R.string.cam_motion_failed));
     }
@@ -564,6 +580,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
     @Override
     public void photoOver(String problem) {
         photoBusy = false;
+        message.setVisibility(View.GONE);
         if( problem != null )
             say(getString(R.string.cam_photo_failed));
         show();
@@ -594,7 +611,13 @@ public class MainActivity extends Activity implements CameraController.Listener,
         }
         if( !ready || photoBusy )
             return;
+        if( nightOn() && com.elscamera.camera.PhotoSaver.nightBusy() ) {
+            say(getString(R.string.cam_night_busy));
+            return;
+        }
         photoBusy = true;
+        if( nightOn() )
+            tell(getString(R.string.cam_hold_still));
         show();
         controller.takePhoto(names.photo(new Date()), pictureTurn());
     }
@@ -635,6 +658,8 @@ public class MainActivity extends Activity implements CameraController.Listener,
         recorder.setLapse(every);
         controller.setLapse(every);
         recorder.setLessWind(prefs.getBoolean(Prefs.WIND, false));
+        recorder.setVoice(prefs.getBoolean(Prefs.VOICE, false));
+        controller.setFaceSink(prefs.getBoolean(ElsFinisher.PREF_TALL, false) && kind != LAPSE ? recorder : null);
         recorder.start();
         overlay.setKeep(true);
         if( plan.way == Plan.Way.LIVE && videoSize.pixels() >= prefs.getLong(ElsPhoneCheck.PREF_LIVE_SLOW_PIXELS, Long.MAX_VALUE) )
@@ -786,6 +811,8 @@ public class MainActivity extends Activity implements CameraController.Listener,
         VideoRecorder r = recorder;
         if( r != null )
             r.stop(why);
+        controller.setFaceSink(null);
+        overlay.setLoud(-1);
         controller.stop();
         if( r != null )
             r.cameraDone();
@@ -823,6 +850,8 @@ public class MainActivity extends Activity implements CameraController.Listener,
     @Override
     public void over(VideoRecorder r, Uri uri, String problem) {
         if( r == recorder ) {
+            controller.setFaceSink(null);
+            overlay.setLoud(-1);
             recorder = null;
             stopping = false;
             overlay.setKeep(false);
@@ -849,7 +878,8 @@ public class MainActivity extends Activity implements CameraController.Listener,
             String now = s >= 3600 ? String.format(Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String.format(Locale.US, "%02d:%02d", s / 60, s % 60);
             if( !now.contentEquals(timer.getText()) )
                 timer.setText(now);
-            handler.postDelayed(this, 250);
+            overlay.setLoud(recorder.getLoud());
+            handler.postDelayed(this, 100);
         }
     };
 
@@ -919,12 +949,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
     private void switchRaw() {
         if( busy() || camera == null || !camera.raw )
             return;
-        boolean on = !prefs.getBoolean(Prefs.RAW, false);
-        prefs.edit().putBoolean(Prefs.RAW, on).apply();
-        if( on && prefs.getBoolean(Prefs.MOTION, false) )
-            prefs.edit().putBoolean(Prefs.MOTION, false).apply(); // one or the other
-        ElsDiagnostics.event("raw " + (on ? "on" : "off"));
-        apply();
+        photoKind(Prefs.RAW, nightOn() || !prefs.getBoolean(Prefs.RAW, false));
     }
 
     private void setZoom(float z) {
@@ -1110,6 +1135,8 @@ public class MainActivity extends Activity implements CameraController.Listener,
         right.addView(byHand, first);
         right.addView(sharp, new LinearLayout.LayoutParams(px(44), px(44)));
         motionButton = icon(R.drawable.ic_motion, R.string.els_ui_motion_photo, 0x26ffffff, this::switchMotion);
+        nightButton = icon(R.drawable.ic_night, R.string.cam_night_photo, 0x26ffffff, () -> photoKind(Prefs.NIGHT, !nightOn()));
+        right.addView(nightButton, new LinearLayout.LayoutParams(first));
         right.addView(motionButton, new LinearLayout.LayoutParams(px(44), px(44)));
         LinearLayout.LayoutParams beside = new LinearLayout.LayoutParams(px(52), px(44));
         beside.leftMargin = px(8);
@@ -1401,6 +1428,10 @@ public class MainActivity extends Activity implements CameraController.Listener,
         motionButton.setVisibility(video ? View.GONE : View.VISIBLE);
         motionButton.setColorFilter(motionOn() ? accent : Color.WHITE);
         motionButton.setContentDescription(getString(R.string.els_ui_motion_photo) + " " + getString(motionOn() ? R.string.cam_on : R.string.cam_off));
+        nightButton.setVisibility(!video && camera != null && camera.canNight() ? View.VISIBLE : View.GONE);
+        nightButton.setColorFilter(nightOn() ? accent : Color.WHITE);
+        nightButton.setContentDescription(getString(R.string.cam_night_photo) + " " + getString(nightOn() ? R.string.cam_on : R.string.cam_off));
+        rawOn &= !nightOn();
         raw.setTextColor(rawOn ? accent : 0xb3ffffff);
         raw.setContentDescription(getString(R.string.cam_raw) + " " + getString(rawOn ? R.string.cam_on : R.string.cam_off));
         label.setVisibility(video && videoSize != null ? View.VISIBLE : View.GONE);
@@ -1432,6 +1463,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         views.add(sharp);
         views.add(motionButton);
         views.add(byHand);
+        views.add(nightButton);
         views.add(more);
         views.add(gallery);
         views.add(flip);

@@ -11,7 +11,8 @@ picture itself and evens it out: while you film, or afterwards for the best resu
 
 - Steady video in several styles: hand-held, walking, slow turns, extra steady, gimbal, or locked on a point
 - Finishing after filming, for phones that are too slow to do it live
-- Brighter video in the dark
+- Brighter video in the dark, and night photos made of several pictures
+- Vertical 9:16 videos that follow a face, clearer voices
 - Sharpness your way, from none to the phone's maximum
 - Photos, RAW (DNG) where the phone offers it, and motion photos
 - 4:3 and 16:9 video, zoom, flash, tap to focus and set the brightness

@@ -96,6 +96,7 @@ public class SettingsActivity extends Activity {
         toggle(R.string.cam_night, R.string.cam_night_desc, ElsRenderer.PREF_NIGHT, true);
         section(R.string.cam_colour_sound);
         toggle(R.string.cam_flat, R.string.cam_flat_desc, ElsRenderer.PREF_FLAT, false);
+        toggle(R.string.cam_voice, R.string.cam_voice_desc, Prefs.VOICE, false);
         toggle(R.string.cam_wind, R.string.cam_wind_desc, Prefs.WIND, false);
         section(R.string.cam_finishing);
         row(getString(R.string.cam_looks), getString(R.string.cam_looks_desc), null, null);
@@ -103,8 +104,9 @@ public class SettingsActivity extends Activity {
         toggle(R.string.els_ui_finish_60, R.string.els_ui_finish_60_desc, ElsMotionBlend.PREF_60, false);
         toggle(R.string.els_ui_finish_blend, R.string.els_ui_finish_blend_desc, ElsMotionBlend.PREF, false);
         toggle(R.string.els_ui_finish_slow, R.string.els_ui_finish_slow_desc, ElsFinisher.PREF_SLOW, false);
+        toggle(R.string.cam_tall, R.string.cam_tall_desc, ElsFinisher.PREF_TALL, false);
         toggle(R.string.cam_charging, R.string.cam_charging_desc, ElsFinishService.PREF_CHARGING, false);
-        row(getString(R.string.cam_background), getString(R.string.cam_background_desc), text(getString(R.string.cam_set_up), 15, Prefs.accent(this)), this::openAppInfo);
+        row(getString(R.string.cam_background), getString(R.string.cam_background_desc), text(getString(R.string.cam_set_up), 15, Prefs.accent(this)), this::backgroundHelp);
         section(R.string.cam_photo_heading);
         if( getIntent().getBooleanExtra(HAS_RAW, false) )
             toggle(R.string.cam_raw_title, R.string.cam_raw_desc, Prefs.RAW, false);
@@ -233,6 +235,24 @@ public class SettingsActivity extends Activity {
         card.addView(colours);
     }
 
+    /** What to change on this make of phone, so Android lets ELS finish videos. */
+    private void backgroundHelp() {
+        new android.app.AlertDialog.Builder(this).setTitle(R.string.cam_background).setMessage(getString(helpFor(android.os.Build.MANUFACTURER)) + "\n\n" + getString(R.string.cam_help_end))
+                .setPositiveButton(R.string.cam_help_open, (d, w) -> openAppInfo()).setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    static int helpFor(String maker) {
+        switch( String.valueOf(maker).toLowerCase(java.util.Locale.US) ) {
+            case "xiaomi": case "redmi": case "poco": return R.string.cam_help_xiaomi;
+            case "samsung": return R.string.cam_help_samsung;
+            case "oppo": case "realme": case "oneplus": return R.string.cam_help_oppo;
+            case "vivo": case "iqoo": return R.string.cam_help_vivo;
+            case "huawei": case "honor": return R.string.cam_help_huawei;
+            case "tecno": case "infinix": case "itel": case "tecno mobile limited": case "infinix mobility limited": return R.string.cam_help_tecno;
+            default: return R.string.cam_help_other;
+        }
+    }
+
     /** Where phones like Xiaomi's let an app go on in the background. */
     private void openAppInfo() {
         try {
@@ -271,6 +291,8 @@ public class SettingsActivity extends Activity {
         row(getString(name), about != 0 ? getString(about) : null, s, () -> {
             s.setChecked(!s.isChecked());
             prefs.edit().putBoolean(key, s.isChecked()).apply();
+            if( key.equals(Prefs.RAW) && s.isChecked() )
+                prefs.edit().putBoolean(Prefs.NIGHT, false).putBoolean(Prefs.MOTION, false).apply(); // one at a time
             ElsDiagnostics.event("setting " + key + " " + s.isChecked());
         });
     }

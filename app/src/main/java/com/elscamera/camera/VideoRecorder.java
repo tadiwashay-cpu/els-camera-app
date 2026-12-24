@@ -117,7 +117,9 @@ public final class VideoRecorder implements SoundRecorder.Sink {
     private final FrameClock clock = new FrameClock();
     private boolean settingsSent;
     private long lapseMs, lapseStart, lapseFrames;
-    private boolean lessWind;
+    private boolean lessWind, voice;
+    private final FaceTrack faces = new FaceTrack(); // synchronized on itself
+    private volatile long firstUs = Long.MIN_VALUE; // the first frame, as the camera stamped it
     private boolean started;
 
     // writer thread
@@ -159,6 +161,27 @@ public final class VideoRecorder implements SoundRecorder.Sink {
     /** Before start(). */
     public void setLessWind(boolean on) {
         lessWind = on;
+    }
+
+    /** Before start(): see VoiceFilter. */
+    public void setVoice(boolean on) {
+        voice = on;
+    }
+
+    /** How loud it is now, 0 to 1. Any thread. */
+    public float getLoud() {
+        SoundRecorder s = sound;
+        return s != null ? s.getLoud() : 0.0f;
+    }
+
+    /** Where the camera saw a face, see FaceTrack. Any thread. */
+    void face(long timeNs, float x, float y, float size) {
+        long from = firstUs, us = timeNs / 1000 - from;
+        if( from == Long.MIN_VALUE || us < 0 || us > 86400000000L )
+            return;
+        synchronized( faces ) {
+            faces.add(us, x, y, size);
+        }
     }
 
     /** For the log's camera frame rate. */
@@ -261,7 +284,7 @@ public final class VideoRecorder implements SoundRecorder.Sink {
         startedAt = SystemClock.elapsedRealtime();
         if( withSound ) {
             soundOver = false;
-            sound = new SoundRecorder(this, lessWind);
+            sound = new SoundRecorder(this, lessWind, voice);
             sound.start();
         }
         new Thread(this::writeAll, "ElsWriter").start();
@@ -483,8 +506,10 @@ public final class VideoRecorder implements SoundRecorder.Sink {
         boolean first;
         synchronized( queue ) {
             first = firstFrameAt < 0;
-            if( first )
+            if( first ) {
                 firstFrameAt = SystemClock.elapsedRealtime();
+                firstUs = info.presentationTimeUs;
+            }
         }
         if( first ) {
             ElsDiagnostics.event("first frame " + (SystemClock.elapsedRealtime() - startedAt) + " ms after the encoder was ready, "
@@ -717,6 +742,12 @@ public final class VideoRecorder implements SoundRecorder.Sink {
         }
         if( !later && !journal.delete() )
             ElsDiagnostics.event("couldn't delete " + journal);
+        if( kept && plan.way == Plan.Way.AFTER && !Uri.EMPTY.equals(uri) ) {
+            synchronized( faces ) {
+                if( faces.size() > 0 )
+                    ElsFinishService.keepFaces(app, uri, faces);
+            }
+        }
         if( kept && plan.way == Plan.Way.AFTER && !Uri.EMPTY.equals(uri) )
             ElsFinishService.enqueue(app, uri, plan.focal, plan.crop, plan.sharpness, plan.extra);
         report(uri);

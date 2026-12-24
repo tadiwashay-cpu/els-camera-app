@@ -100,7 +100,7 @@ public class ElsPhoneCheck {
 
     /** Whether something is on that only the finishing after filming can do. */
     public static boolean looksOn(SharedPreferences prefs) {
-        for(String key : new String[]{ElsRenderer.PREF_AFTER_COLOUR, ElsMotionBlend.PREF, ElsMotionBlend.PREF_60, com.elscamera.app.ElsFinisher.PREF_SLOW}) {
+        for(String key : new String[]{ElsRenderer.PREF_AFTER_COLOUR, ElsMotionBlend.PREF, ElsMotionBlend.PREF_60, com.elscamera.app.ElsFinisher.PREF_SLOW, com.elscamera.app.ElsFinisher.PREF_TALL}) {
             if( prefs.getBoolean(key, false) )
                 return true;
         }

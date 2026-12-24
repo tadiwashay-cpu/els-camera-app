@@ -89,6 +89,40 @@ public class ElsMotionBlend {
             "}\n";
     }
 
+    /** Where the smallest copy's movement starts from: tries every place up to 6 pixels (an
+     *  eighth of the picture) away. Without this, small fast things (a hand) stay with the
+     *  background. */
+    public static final String SEARCH =
+            PRECISION +
+            "varying vec2 vTex;\n" +
+            "uniform sampler2D sCur;\n" +
+            "uniform sampler2D sNext;\n" +
+            "uniform vec2 uSize;\n" +
+            CODEC +
+            "void main() {\n" +
+            "    vec2 e = 1.0 / uSize;\n" +
+            "    vec3 c = texture2D(sCur, vTex).rgb;\n" +
+            "    vec3 l = texture2D(sCur, vTex - vec2(e.x, 0.0)).rgb, r = texture2D(sCur, vTex + vec2(e.x, 0.0)).rgb;\n" +
+            "    vec3 u = texture2D(sCur, vTex - vec2(0.0, e.y)).rgb, w = texture2D(sCur, vTex + vec2(0.0, e.y)).rgb;\n" +
+            "    vec2 best = vec2(0.0);\n" +
+            "    float least = 1000.0;\n" +
+            "    for (int y = -6; y <= 6; y++) {\n" +
+            "        for (int x = -6; x <= 6; x++) {\n" +
+            "            vec2 o = vec2(float(x), float(y));\n" +
+            "            vec2 p = vTex + o * e;\n" +
+            "            vec3 k = abs(texture2D(sNext, p).rgb - c) + abs(texture2D(sNext, p - vec2(e.x, 0.0)).rgb - l) + abs(texture2D(sNext, p + vec2(e.x, 0.0)).rgb - r)\n" +
+            "                   + abs(texture2D(sNext, p - vec2(0.0, e.y)).rgb - u) + abs(texture2D(sNext, p + vec2(0.0, e.y)).rgb - w);\n" +
+            "            // little movement is likelier than much\n" +
+            "            float cost = k.r + 0.5 * (k.g + k.b) + 0.02 * length(o);\n" +
+            "            if (cost < least) {\n" +
+            "                least = cost;\n" +
+            "                best = o * e;\n" +
+            "            }\n" +
+            "        }\n" +
+            "    }\n" +
+            "    gl_FragColor = packFlow(best);\n" +
+            "}\n";
+
     /** One level: starts from the coarser level's flow (uHasInit) and refines it, 5x5
      *  Lucas-Kanade. Where there is no texture to go by, the start is kept. */
     public static final String FLOW =
@@ -161,8 +195,21 @@ public class ElsMotionBlend {
             "    gl_FragColor = packFlow(sum / total);\n" +
             "}\n";
 
-    /** Fades out flow that doesn't lead to the same picture in the next frame. */
+    /** Flow that leads out of the picture is dropped. (Whether it is right: see BLEND_TRUST.) */
     public static final String CHECK =
+            PRECISION +
+            "varying vec2 vTex;\n" +
+            "uniform sampler2D sFlow;\n" +
+            CODEC +
+            "void main() {\n" +
+            "    vec2 d = unpackFlow(texture2D(sFlow, vTex));\n" +
+            "    vec2 to = vTex + d;\n" +
+            "    float inside = step(0.0, to.x) * step(to.x, 1.0) * step(0.0, to.y) * step(to.y, 1.0);\n" +
+            "    gl_FragColor = packFlow(d * inside);\n" +
+            "}\n";
+
+    /** How far the flow can be trusted for the blur (r, 0 to 1); softened afterwards. */
+    public static final String BLEND_TRUST =
             PRECISION +
             "varying vec2 vTex;\n" +
             "uniform sampler2D sCur;\n" +
@@ -180,9 +227,18 @@ public class ElsMotionBlend {
             "            err += abs(texture2D(sCur, p).r - texture2D(sNext, p + d).r);\n" +
             "        }\n" +
             "    }\n" +
-            "    vec2 to = vTex + d;\n" +
-            "    float inside = step(0.0, to.x) * step(to.x, 1.0) * step(0.0, to.y) * step(to.y, 1.0);\n" +
-            "    gl_FragColor = packFlow(d * (1.0 - smoothstep(0.05, 0.12, err / 9.0)) * inside);\n" +
+            "    gl_FragColor = vec4(1.0 - smoothstep(0.03, 0.09, err / 9.0), 0.0, 0.0, 1.0);\n" +
+            "}\n";
+
+    /** How fast each place moves, across and down (r, g), as a texture that can be read smoothly:
+     *  the packed flow can't, and its cells showed as steps along edges. */
+    public static final String SPEED =
+            PRECISION +
+            "varying vec2 vTex;\n" +
+            "uniform sampler2D sFlow;\n" +
+            CODEC +
+            "void main() {\n" +
+            "    gl_FragColor = vec4(abs(unpackFlow(texture2D(sFlow, vTex))) / " + f(RANGE) + ", 0.0, 1.0);\n" +
             "}\n";
 
     /** The fastest movement nearby, so blur reaches past a moving thing's edge. */
@@ -215,7 +271,8 @@ public class ElsMotionBlend {
     /** For the last pass: vec3 scene(vec2 p) with the blur. uFull: the frame's size in pixels. */
     public static final String SCENE_BLENDED =
             "uniform sampler2D sScene;\n" +
-            "uniform sampler2D sFlow;\n" +
+            "uniform sampler2D sSpeed;\n" +
+            "uniform sampler2D sTrust;\n" +
             "uniform sampler2D sSpread;\n" +
             "uniform vec2 uFlowSize;\n" +
             "uniform vec2 uFull;\n" +
@@ -227,7 +284,7 @@ public class ElsMotionBlend {
             "    vec2 way = smoothFlow(sSpread, p, uFlowSize) * " + f(0.5 * SHUTTER) + ";\n" +
             "    float reach = length(way * uFull);\n" +
             "    if (reach < 0.4) return c;\n" +
-            "    float own = length(smoothFlow(sFlow, p, uFlowSize) * uFull) * " + f(0.5 * SHUTTER) + ";\n" +
+            "    float own = length(texture2D(sSpeed, p).rg * uFull) * " + f(0.5 * SHUTTER * RANGE) + ";\n" +
             "    float shift = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;\n" +
             "    vec3 sum = c;\n" +
             "    float total = 1.0;\n" +
@@ -235,14 +292,14 @@ public class ElsMotionBlend {
             "        float t = (float(i) + 0.5 + shift) * " + f(2.0 / SAMPLES) + " - 1.0;\n" +
             "        vec2 q = p + way * t;\n" +
             "        float far = abs(t) * reach;\n" +
-            "        float there = length(unpackFlow(texture2D(sFlow, q)) * uFull) * " + f(0.5 * SHUTTER) + ";\n" +
+            "        float there = length(texture2D(sSpeed, q).rg * uFull) * " + f(0.5 * SHUTTER * RANGE) + ";\n" +
             "        // counts if what is there moves enough to pass over here, or this pixel moves\n" +
             "        // enough to pass over there\n" +
             "        float w = clamp(max(there, own) - far + 1.0, 0.0, 1.0);\n" +
             "        sum += w * texture2D(sScene, q).rgb;\n" +
             "        total += w;\n" +
             "    }\n" +
-            "    return sum / total;\n" +
+            "    return mix(c, sum / total, texture2D(sTrust, p).r);\n" +
             "}\n";
     public static final String SCENE_PLAIN =
             "uniform sampler2D sScene;\n" +
@@ -250,34 +307,155 @@ public class ElsMotionBlend {
             "    return texture2D(sScene, p).rgb;\n" +
             "}\n";
 
-    /** For the last pass: vec3 scene(vec2 p) halfway between this frame and the next. Both are
-     *  moved to the halfway point along the flow and mixed. Where they don't agree there
-     *  (something hidden or uncovered) this frame alone counts, so there is no double picture.
+    /** How badly the movement d, seen from halfway, fits both frames: the difference between the
+     *  patch it came from and the patch it goes to, in brightness and in its slopes. */
+    private static final String FIT =
+            "float fit(vec2 p, vec2 d, vec2 e) {\n" +
+            "    float sum = 0.0;\n" +
+            "    for (int y = -1; y <= 1; y++) {\n" +
+            "        for (int x = -1; x <= 1; x++) {\n" +
+            "            vec2 q = p + vec2(float(x), float(y)) * e * 1.5;\n" +
+            "            vec3 k = abs(texture2D(sCur, q - d * 0.5).rgb - texture2D(sNext, q + d * 0.5).rgb);\n" +
+            "            sum += k.r + 0.5 * (k.g + k.b);\n" +
+            "        }\n" +
+            "    }\n" +
+            "    vec2 a = p - d * 0.5, b = p + d * 0.5;\n" +
+            "    float outside = step(a.x, 0.0) + step(1.0, a.x) + step(a.y, 0.0) + step(1.0, a.y)\n" +
+            "                  + step(b.x, 0.0) + step(1.0, b.x) + step(b.y, 0.0) + step(1.0, b.y);\n" +
+            "    return sum / 9.0 + 0.02 * min(outside, 1.0);\n" +
+            "}\n";
+
+    private static String halfway(String rings) {
+        return PRECISION +
+            "varying vec2 vTex;\n" +
+            "uniform sampler2D sCur;\n" +
+            "uniform sampler2D sNext;\n" +
+            "uniform sampler2D sFlow;\n" +
+            "uniform vec2 uSize;\n" +
+            CODEC + FIT +
+            "void main() {\n" +
+            "    vec2 e = 1.0 / uSize;\n" +
+            "    vec2 here = unpackFlow(texture2D(sFlow, vTex));\n" +
+            "    vec2 best = here;\n" +
+            "    float least = fit(vTex, here, e);\n" +
+            "    for (int ring = 0; ring < 2; ring++) {\n" +
+            "        float r = ring == 0 ? " + rings + ";\n" +
+            "        for (int i = 0; i < 8; i++) {\n" +
+            "            float a = 0.785398 * (float(i) + 0.5 * float(ring));\n" +
+            "            vec2 d = unpackFlow(texture2D(sFlow, vTex + vec2(cos(a), sin(a)) * r * e));\n" +
+            "            // something further off has to fit clearly better\n" +
+            "            float k = fit(vTex, d, e) + 0.002 + 0.0002 * r;\n" +
+            "            if (k < least) {\n" +
+            "                least = k;\n" +
+            "                best = d;\n" +
+            "            }\n" +
+            "        }\n" +
+            "    }\n" +
+            "    gl_FragColor = packFlow(best);\n" +
+            "}\n";
+    }
+
+    /** The movement as seen from halfway between the two frames: of the movements found nearby,
+     *  the one that makes both frames agree. Its own pass, as the flow belongs to the first frame's
+     *  places, and a moving thing's edge is somewhere else by then. */
+    public static final String HALF_FLOW = halfway("4.0 : 12.0");
+    /** Once more from the result, closer by: spreads what fits. */
+    public static final String HALF_FLOW_AGAIN = halfway("1.5 : 5.0");
+
+    /** Evens out the halfway movement a little, without mixing things that move differently, and
+     *  nothing where it fits already as it is. */
+    public static final String HALF_SMOOTH =
+            PRECISION +
+            "varying vec2 vTex;\n" +
+            "uniform sampler2D sCur;\n" +
+            "uniform sampler2D sNext;\n" +
+            "uniform sampler2D sFlow;\n" +
+            "uniform vec2 uSize;\n" +
+            CODEC +
+            "void main() {\n" +
+            "    vec2 e = 1.0 / uSize;\n" +
+            "    vec2 here = unpackFlow(texture2D(sFlow, vTex));\n" +
+            "    vec2 sum = vec2(0.0);\n" +
+            "    float total = 0.0;\n" +
+            "    for (int y = -2; y <= 2; y++) {\n" +
+            "        for (int x = -2; x <= 2; x++) {\n" +
+            "            vec2 d = unpackFlow(texture2D(sFlow, vTex + vec2(float(x), float(y)) * e));\n" +
+            "            vec2 k = (d - here) * uSize;\n" +
+            "            float w = 1.0 / (1.0 + 2.0 * dot(k, k));\n" +
+            "            sum += w * d;\n" +
+            "            total += w;\n" +
+            "        }\n" +
+            "    }\n" +
+            "    gl_FragColor = packFlow(sum / total);\n" +
+            "}\n";
+
+    /** How far the halfway movement can be trusted (r, 0 to 1): it has to fit, and not to be torn
+     *  apart from what is around it. */
+    public static final String TRUST =
+            PRECISION +
+            "varying vec2 vTex;\n" +
+            "uniform sampler2D sCur;\n" +
+            "uniform sampler2D sNext;\n" +
+            "uniform sampler2D sFlow;\n" +
+            "uniform vec2 uSize;\n" +
+            CODEC + FIT +
+            "void main() {\n" +
+            "    vec2 e = 1.0 / uSize;\n" +
+            "    vec2 d = unpackFlow(texture2D(sFlow, vTex));\n" +
+            "    float jump = 0.0;\n" +
+            "    for (int i = 0; i < 4; i++) {\n" +
+            "        vec2 o = i == 0 ? vec2(2.0, 0.0) : i == 1 ? vec2(-2.0, 0.0) : i == 2 ? vec2(0.0, 2.0) : vec2(0.0, -2.0);\n" +
+            "        jump = max(jump, length((unpackFlow(texture2D(sFlow, vTex + o * e)) - d) * uSize));\n" +
+            "    }\n" +
+            "    float bad = smoothstep(0.03, 0.09, fit(vTex, d, e) + 0.004 * max(0.0, jump - 1.5));\n" +
+            "    gl_FragColor = vec4(1.0 - bad, 0.0, 0.0, 1.0);\n" +
+            "}\n";
+
+    /** Spreads and softens the trust, so there is never an edge between what is moved and what
+     *  isn't: such an edge looks like a tear. */
+    public static final String SOFTEN =
+            PRECISION +
+            "varying vec2 vTex;\n" +
+            "uniform sampler2D sTex;\n" +
+            "uniform vec2 uSize;\n" +
+            "void main() {\n" +
+            "    vec2 e = 2.0 / uSize;\n" +
+            "    float sum = 0.0;\n" +
+            "    float total = 0.0;\n" +
+            "    for (int y = -3; y <= 3; y++) {\n" +
+            "        for (int x = -3; x <= 3; x++) {\n" +
+            "            float w = 1.0 / (1.0 + 0.3 * float(x * x + y * y));\n" +
+            "            sum += w * texture2D(sTex, vTex + vec2(float(x), float(y)) * e).r;\n" +
+            "            total += w;\n" +
+            "        }\n" +
+            "    }\n" +
+            "    gl_FragColor = vec4(smoothstep(0.55, 0.95, sum / total), 0.0, 0.0, 1.0);\n" +
+            "}\n";
+
+    /** For the last pass: vec3 scene(vec2 p) halfway between this frame and the next: both moved
+     *  to the halfway point and mixed. Where the movement can't be trusted (sTrust) the two are
+     *  mixed as they are: soft, but never torn.
      *  With uBlend the halfway frame gets the same blur as the others. */
     public static final String SCENE_HALFWAY =
             "uniform sampler2D sScene;\n" +
             "uniform sampler2D sAfter;\n" +
             "uniform sampler2D sFlow;\n" +
+            "uniform sampler2D sTrust;\n" +
             "uniform vec2 uFlowSize;\n" +
             "uniform float uBlend;\n" +
             CODEC +
             "vec3 moment(vec2 p, vec2 d, float t) {\n" +
-            "    vec3 a = texture2D(sScene, p - d * t).rgb;\n" +
-            "    vec3 b = texture2D(sAfter, p + d * (1.0 - t)).rgb;\n" +
-            "    vec3 e = abs(a - b);\n" +
-            "    float differ = smoothstep(0.08, 0.25, max(e.r, max(e.g, e.b)));\n" +
-            "    return mix(a, b, 0.5 * (1.0 - differ));\n" +
+            "    return mix(texture2D(sScene, p - d * t).rgb, texture2D(sAfter, p + d * (1.0 - t)).rgb, 0.5);\n" +
             "}\n" +
             "vec3 scene(vec2 p) {\n" +
-            "    // the flow is known at this frame's places: find the place that has moved here\n" +
             "    vec2 d = smoothFlow(sFlow, p, uFlowSize);\n" +
-            "    d = smoothFlow(sFlow, p - d * 0.5, uFlowSize);\n" +
-            "    d = smoothFlow(sFlow, p - d * 0.5, uFlowSize);\n" +
-            "    if (uBlend < 0.5) return moment(p, d, 0.5);\n" +
+            "    float trust = texture2D(sTrust, p).r;\n" +
+            "    vec3 plain = moment(p, vec2(0.0), 0.5);\n" +
+            "    if (uBlend < 0.5) return mix(plain, moment(p, d, 0.5), trust);\n" +
             "    vec3 sum = vec3(0.0);\n" +
             "    for (int i = 0; i < 5; i++)\n" +
             "        sum += moment(p, d, 0.5 + " + f(SHUTTER) + " * ((float(i) + 0.5) * 0.2 - 0.5));\n" +
-            "    return sum * 0.2;\n" +
+            "    return mix(plain, sum * 0.2, trust);\n" +
             "}\n";
 
     /** The last pass for the frame halfway to the next. */
