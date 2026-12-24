@@ -51,6 +51,14 @@ none of Open Camera's code.
   has its own movement (`HALF_FLOW`: of the movements nearby, the one that makes both frames
   agree), and what can't be trusted fades softly (`TRUST`, `SOFTEN`), never with a hard edge.
   Checked by hiding every second frame of the owner's videos: badly wrong pixels 1.9% -> 0.6%.
+- Build 8: smooth zoom (`ZoomRide`: ease curve, `EaseGraph` to draw it; tap = ride, hold = three
+  times slower, pinch = follows softly). `ElsMotionEstimator` takes the zoom out before it
+  measures the turn: before, zooming while filming lost the tracking. "Copy for TikTok": a second
+  9:16 file, at most 1080x1920, queued in `ElsFinishService` once the video itself is done.
+- Zilem (zilemmethod.com, the owner asked, Dec 2026): copies the streams, changes only the MP4
+  container. Its own FAQ says players may then show 0:00 or play only the sound, so the
+  container is probably made wrong on purpose so that TikTok leaves the video alone. Not
+  proven: no file of theirs looked at yet. Our copy is a normal, correct MP4.
 - `design/mockups`: the approved screens (build 3). `design/logo`: the logo.
 - Java 17, no libraries so far. Tests: `./gradlew testDebugUnitTest`.
 - Without an Android SDK: compile with `javac` against Robolectric's android-all jar (Maven
@@ -137,7 +145,7 @@ front camera, long videos, a video cut off and recovered, leaving the app while 
 Seen working in logs: motion photos (0.1.4), 60 fps, motion blend, Signature colour, 0.995x, dark
 brightening when finishing. Not yet: sharpening, motion photos in Xiaomi's gallery, "Only while
 charging", 20 fps in the dark, the tablet, and all of build 6: settings by hand, slow motion,
-time-lapse, gimbal, all of build 7, histogram, zebras, peaking (PixelCopy may give a turned picture on some
+time-lapse, gimbal, all of builds 7 and 8, histogram, zebras, peaking (PixelCopy may give a turned picture on some
 phones), flat colours, wind, less ghosting.
 
 ## Ideas for later

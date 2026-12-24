@@ -106,8 +106,9 @@ public class ElsFinisher {
     private final Context context;
     private final Uri input;
     private final double focalNorm;
-    private final double cropZoom;
-    private final boolean rollingShutter;
+    private double cropZoom;
+    private boolean rollingShutter;
+    private boolean copy; // see setCopy()
     private final File output;
     private boolean noiseCleaning = true;
     private boolean motionBlur = true;
@@ -117,6 +118,8 @@ public class ElsFinisher {
     private boolean brightenDark, calm, flat;
     private FaceTrack faces; // for the 9:16 cut, or null for none
     private int outWidth, outHeight;
+    private double viewScale = 1.0;
+    private boolean cutAcross;
     private int[] cut; // where it begins in each frame
     private ElsToneTrack toneTrack; // measured in pass 1, with colour on
     private boolean sixty = false; // a new frame halfway between every two
@@ -268,6 +271,14 @@ public class ElsFinisher {
         sixty = on;
     }
 
+    public double getSpeed() {
+        return speed;
+    }
+
+    void setHalfSpeedOff() {
+        speed = 1.0;
+    }
+
     /** Half speed: with setSixty(true) the video keeps its frame rate. */
     public void setHalfSpeed() {
         speed = 0.5;
@@ -291,27 +302,68 @@ public class ElsFinisher {
         this.faces = faces;
     }
 
+    /** Only makes a copy for sharing: 9:16, at most 1080 by 1920, not stabilized again. */
+    public void setCopy(FaceTrack faces) {
+        copy = true;
+        this.faces = faces;
+        noiseCleaning = motionBlur = motionBlend = sixty = false;
+        cropZoom = 1.0;
+        rollingShutter = false;
+    }
+
+    /** The frames' times without decoding anything. */
+    private void readTimes(ArrayList<double[]> motions) throws IOException {
+        MediaExtractor extractor = newExtractor();
+        try {
+            extractor.selectTrack(videoTrackIndex);
+            long t;
+            while( (t = extractor.getSampleTime()) >= 0 ) {
+                times.add(t);
+                motions.add(null); // no movement
+                if( !extractor.advance() )
+                    break;
+            }
+        }
+        finally {
+            extractor.release();
+        }
+        java.util.Collections.sort(times);
+    }
+
     /** Sets up the cut, if there is anything to cut. */
     private void planCut() {
         outWidth = width;
         outHeight = height;
         cut = null;
+        viewScale = 1.0;
         Dim d = faces != null ? FaceTrack.tall(width, height, Math.max(0, inputRotation)) : null;
+        if( copy ) {
+            Dim from = d != null ? d : new Dim(width, height), to = FaceTrack.shared(from);
+            viewScale = to.width / (double)from.width;
+            outWidth = to.width;
+            outHeight = to.height;
+            notes += ", copy for sharing " + to;
+        }
         if( d == null )
             return;
-        outWidth = d.width;
-        outHeight = d.height;
+        if( !copy ) {
+            outWidth = d.width;
+            outHeight = d.height;
+        }
         boolean across = d.width < width;
+        cutAcross = across;
         cut = faces.follow(times, across, across ? width : height, across ? d.width : d.height, cropZoom);
         notes += ", cut to " + d + " (" + faces.size() + " places of faces)";
     }
 
-    /** Where the whole picture goes so the part wanted lands on the smaller output: {x, y}, as OpenGL counts. */
+    /** Where the whole picture goes so the part wanted lands on the smaller output: {x, y, width,
+     *  height}, as OpenGL counts. */
     private int[] view(int index) {
+        int w = (int)Math.round(width * viewScale), h = (int)Math.round(height * viewScale);
         if( cut == null )
-            return new int[]{0, 0};
-        int from = cut[Math.max(0, Math.min(cut.length - 1, index))];
-        return outWidth < width ? new int[]{-from, 0} : new int[]{0, -(height - outHeight - from)};
+            return new int[]{0, 0, w, h};
+        int from = (int)Math.round(cut[Math.max(0, Math.min(cut.length - 1, index))] * viewScale);
+        return cutAcross ? new int[]{-from, 0, w, h} : new int[]{0, -(h - outHeight - from), w, h};
     }
 
     /** Slows the video and its sound to 99.5%, with the pitch dropping as on a tape. */
@@ -348,7 +400,11 @@ public class ElsFinisher {
                 toneTrack = new ElsToneTrack(false, false); // changes nothing, but the colours are made there
             // pass 1: measure
             ArrayList<double[]> motions = new ArrayList<>();
-            int lost = analyse(motions, times, progress);
+            int lost = 0;
+            if( copy )
+                readTimes(motions);
+            else
+                lost = analyse(motions, times, progress);
             int n = motions.size();
             if( n < 2 )
                 throw new IOException("video too short");
@@ -1050,7 +1106,7 @@ public class ElsFinisher {
 
     private Kept openKept() throws IOException {
         SharedPreferences p = colourPrefs;
-        String key = inputKey() + "|" + focalNorm + "|" + cropZoom + "|" + rollingShutter + noiseCleaning + motionBlur + motionBlend + sixty + speed + calm + (cut != null) + "|" + soften + "|" + sharpen;
+        String key = inputKey() + "|" + focalNorm + "|" + cropZoom + "|" + rollingShutter + noiseCleaning + motionBlur + motionBlend + sixty + speed + calm + (cut != null) + copy + "|" + soften + "|" + sharpen;
         if( p != null ) {
             StringBuilder look = new StringBuilder();
             for(float v : ElsRenderer.afterLookValues(p))
@@ -1399,7 +1455,7 @@ public class ElsFinisher {
 
     private void finish(int index, boolean haveNext, EGLSurface target, MediaCodec encoder) throws IOException {
         int[] v = view(index);
-        post.setView(v[0], v[1]);
+        post.setView(v[0], v[1], v[2], v[3]);
         post.draw(index, haveNext);
         encode(sixty ? 2 * index : index, target, encoder);
         if( sixty && haveNext ) {
@@ -1717,8 +1773,8 @@ public class ElsFinisher {
             blurDraws += samples;
 
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer);
-            int[] v = framebuffer == 0 ? view(index) : new int[]{0, 0};
-            GLES20.glViewport(v[0], v[1], width, height);
+            int[] v = framebuffer == 0 ? view(index) : new int[]{0, 0, width, height};
+            GLES20.glViewport(v[0], v[1], v[2], v[3]);
             int alpha;
             int posLoc, texLoc, prevLoc, nextLoc;
             if( direct ) {
@@ -1850,6 +1906,8 @@ public class ElsFinisher {
         catch(RuntimeException e) {
             Log.e(TAG, "no encoder capabilities: " + e);
         }
+        if( copy ) // as much as makes a difference where it is squeezed again anyway
+            target = Math.min(target, fps > 45.0 ? 24000000L : 16000000L);
         finishedBitrate = (int)target;
         format.setInteger(MediaFormat.KEY_BIT_RATE, (int)target);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, Math.max(1, (int)Math.round(askFps)));

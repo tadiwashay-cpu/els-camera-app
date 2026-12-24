@@ -81,6 +81,50 @@ public class ElsFinishService extends Service {
         start(context);
     }
 
+    /** Preference: make a copy for TikTok of every video. */
+    public static final String PREF_SHARE = "preference_els_share_copy";
+    /** In place of Plan.extra: only a copy for sharing. */
+    private static final String COPY = "copy";
+
+    /** Makes a 9:16 copy of a video in the gallery; the video itself stays as it is. */
+    public static void enqueueCopy(Context context, Uri uri) {
+        enqueue(context, uri, Double.NaN, 1.0, ElsRenderer.SHARPNESS_MAX, COPY);
+    }
+
+    /** Whether something is still to be done with this video. */
+    public static boolean isQueued(Context context, String uri) {
+        synchronized( queueLock ) {
+            for(String entry : readQueue(context)) {
+                if( entry.startsWith(uri + "|") )
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean wantsCopies(Context context) {
+        return PreferenceManager.getDefaultSharedPreferences(context).getBoolean(PREF_SHARE, false);
+    }
+
+    private static boolean isCopy(String[] parts) {
+        return parts.length > 5 && parts[5].equals(COPY);
+    }
+
+    /** Whether the copy of this video is still to come, after the video itself. */
+    private boolean waitsForCopy(String entry) {
+        String[] now = entry.split("\\|");
+        if( isCopy(now) )
+            return false;
+        synchronized( queueLock ) {
+            for(String other : readQueue(this)) {
+                String[] p = other.split("\\|");
+                if( isCopy(p) && p[0].equals(now[0]) )
+                    return true;
+            }
+        }
+        return false;
+    }
+
     private static File facesFile(Context context, String video) {
         return new File(new File(context.getFilesDir(), "els_faces"), Integer.toHexString(video.hashCode()) + ".txt");
     }
@@ -397,9 +441,11 @@ public class ElsFinishService extends Service {
                 finally {
                     setFinishing(false);
                 }
-                if( !interrupted )
+                if( !interrupted ) {
                     deleteAll(jobDir(entry.split("\\|")[0]));
-                    facesFile(this, entry.split("\\|")[0]).delete();
+                    if( !waitsForCopy(entry) )
+                        facesFile(this, entry.split("\\|")[0]).delete();
+                }
                 if( !ok && interrupted ) {
                     // stopped for a recording (or by Android): not a try. It stays in the queue
                     synchronized( queueLock ) {
@@ -613,6 +659,7 @@ public class ElsFinishService extends Service {
                 return false;
             }
             ElsFinisher finisher = new ElsFinisher(this, uri, focal, crop, rollingShutter, job, out);
+            boolean copy = isCopy(parts);
             finisher.setNoiseCleaning(!lapse && prefs.getBoolean(ElsFinisher.PREF_NR, true)); // a time-lapse's frames are too different
             finisher.setCalm(lapse || extra.contains(Plan.GIMBAL));
             if( prefs.getBoolean(ElsFinisher.PREF_TALL, false) )
@@ -631,6 +678,13 @@ public class ElsFinishService extends Service {
             if( !ElsRenderer.COLOUR_LOOKS && prefs.getBoolean(ElsRenderer.PREF_AFTER_COLOUR, false) )
                 finisher.setColour(prefs);
             finisher.setBrightenDark(prefs.getBoolean(ElsRenderer.PREF_NIGHT, true));
+            if( copy ) {
+                finisher.setHalfSpeedOff();
+                finisher.setBrightenDark(false);
+                finisher.setFlat(false);
+                finisher.setColour(null);
+                finisher.setCopy(faces(parts[0]));
+            }
             final long[] lastUpdate = {0};
             finisher.run(new ElsFinisher.Progress() {
                 @Override
@@ -652,11 +706,22 @@ public class ElsFinishService extends Service {
             });
             if( !out.exists() || out.length() < 1024 )
                 throw new IOException("stabilized file missing");
+            if( copy ) {
+                String name = com.elscamera.camera.MediaFiles.nameOf(this, uri);
+                com.elscamera.camera.MediaFiles.addVideo(this, out, (name != null ? name : "VID_" + System.currentTimeMillis()) + "_TikTok");
+                ElsDiagnostics.event("copy for sharing: " + finisher.getSummary() + ", total "
+                        + String.format(Locale.US, "%.1f", (System.currentTimeMillis() - start) / 1000.0) + " s");
+                return true;
+            }
             setReplacing(out.getAbsolutePath() + "|" + uri);
             replace(uri, out);
             setReplacing("");
             ElsDiagnostics.event("finish-after: " + finisher.getSummary() + ", total "
                     + String.format(Locale.US, "%.1f", (System.currentTimeMillis() - start) / 1000.0) + " s, original replaced");
+            if( wantsCopies(this) ) {
+                keepFaces(this, uri, faces(parts[0]).finished(finisher.getSpeed(), crop));
+                enqueueCopy(this, uri);
+            }
             return true;
         }
         catch(ElsFinisher.CancelledException e) {

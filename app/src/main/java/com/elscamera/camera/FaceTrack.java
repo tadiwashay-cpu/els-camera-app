@@ -47,6 +47,15 @@ public final class FaceTrack {
         return t;
     }
 
+    /** The same faces in the finished video. @param speed What it was slowed to. @param zoom How
+     *  much stabilizing enlarged the picture. */
+    public FaceTrack finished(double speed, double zoom) {
+        FaceTrack t = new FaceTrack();
+        for(double[] p : places)
+            t.add(Math.round(p[0] / speed), (float)(0.5 + (p[1] - 0.5) * zoom), (float)(0.5 + (p[2] - 0.5) * zoom), (float)(p[3] * zoom));
+        return t;
+    }
+
     /** For each frame where the cut begins, in pixels from the left (or the top).
      *  @param times  Of the frames, microseconds, the first one's is the start.
      *  @param across Whether the cut moves sideways in the video as it is stored, else up and down.
@@ -88,6 +97,12 @@ public final class FaceTrack {
 
     private static double place(double[] p, boolean across) {
         return across ? p[1] : p[2];
+    }
+
+    /** The size to save a 9:16 picture at for sharing: at most 1080 by 1920, never enlarged. */
+    public static Dim shared(Dim cut) {
+        double by = Math.min(1.0, Math.min(1080.0 / Math.min(cut.width, cut.height), 1920.0 / Math.max(cut.width, cut.height)));
+        return new Dim((int)Math.round(cut.width * by / 2) * 2, (int)Math.round(cut.height * by / 2) * 2);
     }
 
     /** The size, as it is stored, of the 9:16 picture cut from a video, or null if there is nothing

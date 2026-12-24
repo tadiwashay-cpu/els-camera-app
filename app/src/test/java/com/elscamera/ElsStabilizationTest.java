@@ -237,6 +237,38 @@ public class ElsStabilizationTest {
     }
 
     @Test
+    public void testEstimatorWhileZooming() {
+        // from 1x to 2x in a second and back, with a shaking hand: the zoom isn't a turn
+        Random random = new Random(7);
+        int w = 640, h = 360, lost = 0, n = 0;
+        Scene scene = new Scene(1);
+        ElsMotionEstimator estimator = new ElsMotionEstimator(w, h, FOCAL_NORM);
+        double[] q = ElsMath.identity(), before = q;
+        double sum = 0.0, most = 0.0;
+        for(int k = 0; k < 60; k++) {
+            double zoom = Math.pow(2.0, 0.5 - 0.5 * Math.cos(Math.PI * k / 30.0));
+            ElsMotionEstimator.Result result = estimator.estimate(toBytes(scene.render(q, w, h, FOCAL_NORM * zoom, random, -1.0)));
+            if( k > 0 && result.status == ElsMotionEstimator.STATUS_LOST ) {
+                lost++;
+            }
+            else if( k > 0 ) {
+                // measured with the focal length of 1x: a turn looks as much larger as the last
+                // frame's zoom
+                double[] real = ElsMath.scale(trueMotion(before, q), Math.pow(2.0, 0.5 - 0.5 * Math.cos(Math.PI * (k - 1) / 30.0)));
+                double e = angleBetween(result.rotation, real) / DEG;
+                sum += e;
+                most = Math.max(most, e);
+                n++;
+            }
+            before = q;
+            q = ElsMath.normalize(ElsMath.mul(q, ElsMath.fromRotationVector(random.nextGaussian() * 0.25 * DEG, random.nextGaussian() * 0.25 * DEG, 0.0)));
+        }
+        System.out.println("zooming: lost " + lost + " of 59, mean error " + sum / Math.max(1, n) + " deg, most " + most);
+        assertEquals(0, lost);
+        assertTrue("mean error " + sum / n + ", most " + most, sum / n < 0.03 && most < 0.12);
+    }
+
+    @Test
     public void testEstimatorHandShake() {
         // random hand shake in yaw, pitch and roll
         Random random = new Random(3);

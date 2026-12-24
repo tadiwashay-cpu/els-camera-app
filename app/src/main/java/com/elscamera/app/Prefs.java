@@ -19,7 +19,10 @@ final class Prefs {
     private static final String FAILED = "els_camera_failed_sizes", FAILED_VERSION = "els_camera_failed_version";
 
     static final String HISTOGRAM = "preference_els_camera_histogram", ZEBRA = "preference_els_camera_zebra", PEAKING = "preference_els_camera_peaking",
-            WIND = "preference_els_camera_wind", LAPSE = "preference_els_camera_lapse", NIGHT = "preference_els_camera_night", VOICE = "preference_els_camera_voice";
+            WIND = "preference_els_camera_wind", LAPSE = "preference_els_camera_lapse", NIGHT = "preference_els_camera_night", VOICE = "preference_els_camera_voice",
+            ZOOM_CURVE = "preference_els_camera_zoom_curve", ZOOM_MS = "preference_els_camera_zoom_ms";
+    /** Milliseconds to double the zoom: fast, normal, slow, very slow. */
+    static final int[] ZOOM_TIMES = {700, 1500, 3000, 6000};
     static final String ACCENT = "preference_els_camera_accent", MOTION = ElsMotionRecorder.PREF;
     /** The approved colours: gold, white, blue, green, orange, pink. */
     static final int[] ACCENTS = {0xffe6b84c, 0xfff2f2f2, 0xff5aa9f0, 0xff5cc27a, 0xfff08a3c, 0xffee7ba6};

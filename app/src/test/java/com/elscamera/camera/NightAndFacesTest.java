@@ -114,6 +114,13 @@ public class NightAndFacesTest {
         return t;
     }
 
+    private static ArrayList<Long> slow(int n) {
+        ArrayList<Long> t = new ArrayList<>();
+        for(int i = 0; i < n; i++)
+            t.add(i * 66666L);
+        return t;
+    }
+
     @Test
     public void cutFollowsTheFaceGently() {
         assertEquals(new Dim(1920, 1080), FaceTrack.tall(1920, 1440, 90));
@@ -131,6 +138,10 @@ public class NightAndFacesTest {
             assertTrue(cut[i] >= 0 && cut[i] <= 360);
             assertTrue("a jump at " + i, Math.abs(cut[i] - cut[i - 1]) <= 9);
         }
+        assertEquals(new Dim(1920, 1080), FaceTrack.shared(new Dim(2560, 1440)));
+        assertEquals(new Dim(1920, 1080), FaceTrack.shared(new Dim(1920, 1080)));
+        assertEquals(new Dim(608, 1080), FaceTrack.shared(new Dim(608, 1080))); // never enlarged
+        assertEquals(cut[270], back.finished(0.5, 1.0).follow(slow(300), false, 1440, 1080, 1.0)[270], 25);
         // nobody there: the middle
         cut = new FaceTrack().follow(times(10), false, 1440, 1080, 1.15);
         assertEquals(180, cut[5]);

@@ -19,6 +19,7 @@ import android.widget.TextView;
 
 import com.elscamera.camera.Dim;
 import com.elscamera.camera.Sizes;
+import com.elscamera.camera.ZoomRide;
 import com.elscamera.engine.ElsMotionBlend;
 import com.elscamera.engine.ElsPhoneCheck;
 import com.elscamera.engine.ElsRenderer;
@@ -105,6 +106,7 @@ public class SettingsActivity extends Activity {
         toggle(R.string.els_ui_finish_blend, R.string.els_ui_finish_blend_desc, ElsMotionBlend.PREF, false);
         toggle(R.string.els_ui_finish_slow, R.string.els_ui_finish_slow_desc, ElsFinisher.PREF_SLOW, false);
         toggle(R.string.cam_tall, R.string.cam_tall_desc, ElsFinisher.PREF_TALL, false);
+        toggle(R.string.cam_share_copy, R.string.cam_share_desc, ElsFinishService.PREF_SHARE, false);
         toggle(R.string.cam_charging, R.string.cam_charging_desc, ElsFinishService.PREF_CHARGING, false);
         row(getString(R.string.cam_background), getString(R.string.cam_background_desc), text(getString(R.string.cam_set_up), 15, Prefs.accent(this)), this::backgroundHelp);
         section(R.string.cam_photo_heading);
@@ -112,6 +114,8 @@ public class SettingsActivity extends Activity {
             toggle(R.string.cam_raw_title, R.string.cam_raw_desc, Prefs.RAW, false);
         else
             row(getString(R.string.cam_raw_title), getString(R.string.cam_raw_none), null, null);
+        section(R.string.cam_zoom_heading);
+        zoomSettings();
         section(R.string.cam_screen);
         accents();
         toggle(R.string.cam_grid, 0, Prefs.GRID, true);
@@ -203,6 +207,53 @@ public class SettingsActivity extends Activity {
             r.setOnClickListener(v -> action.run());
         card.addView(r);
         return r;
+    }
+
+    /** The curve of the smooth zoom, some to choose from, and its speed. */
+    private void zoomSettings() {
+        ZoomRide.Curve now = ZoomRide.Curve.read(prefs.getString(Prefs.ZOOM_CURVE, null));
+        final TextView[] names = new TextView[4];
+        final ZoomRide.Curve[] ready = {ZoomRide.Curve.SMOOTH, ZoomRide.Curve.SOFT_START, ZoomRide.Curve.SOFT_END, ZoomRide.Curve.EVEN};
+        final int[] titles = {R.string.cam_ease_smooth, R.string.cam_ease_start, R.string.cam_ease_end, R.string.cam_ease_even};
+        final EaseGraph graph = new EaseGraph(this, Prefs.accent(this), now, c -> {
+            prefs.edit().putString(Prefs.ZOOM_CURVE, c.write()).apply();
+            ElsDiagnostics.event("zoom curve " + c.write());
+            for(int i = 0; i < names.length; i++)
+                names[i].setTextColor(c.same(ready[i]) ? Prefs.accent(this) : 0xb3ffffff);
+        });
+        row(getString(R.string.cam_ease), getString(R.string.cam_ease_desc), null, null);
+        card.addView(graph);
+        LinearLayout line = new LinearLayout(this);
+        line.setPadding(px(6), 0, px(6), px(6));
+        for(int i = 0; i < names.length; i++) {
+            final int which = i;
+            names[i] = text(getString(titles[i]), 13, now.same(ready[i]) ? Prefs.accent(this) : 0xb3ffffff);
+            names[i].setGravity(Gravity.CENTER);
+            names[i].setMinHeight(px(44));
+            names[i].setOnClickListener(v -> {
+                graph.set(ready[which]);
+                prefs.edit().putString(Prefs.ZOOM_CURVE, ready[which].write()).apply();
+                for(int k = 0; k < names.length; k++)
+                    names[k].setTextColor(k == which ? Prefs.accent(this) : 0xb3ffffff);
+            });
+            line.addView(names[i], new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        card.addView(line);
+        final int[] speeds = {R.string.cam_zoom_fast, R.string.cam_zoom_normal, R.string.cam_zoom_slow, R.string.cam_zoom_very_slow};
+        int ms = prefs.getInt(Prefs.ZOOM_MS, Prefs.ZOOM_TIMES[1]), at = 1;
+        for(int i = 0; i < Prefs.ZOOM_TIMES.length; i++) {
+            if( Prefs.ZOOM_TIMES[i] == ms )
+                at = i;
+        }
+        graph.setRide(Prefs.ZOOM_TIMES[at]);
+        final int[] chosen = {at};
+        final TextView value = text(getString(speeds[at]), 15, Prefs.accent(this));
+        row(getString(R.string.cam_zoom_speed), getString(R.string.cam_zoom_speed_desc), value, () -> {
+            chosen[0] = (chosen[0] + 1) % speeds.length;
+            prefs.edit().putInt(Prefs.ZOOM_MS, Prefs.ZOOM_TIMES[chosen[0]]).apply();
+            value.setText(speeds[chosen[0]]);
+            graph.setRide(Prefs.ZOOM_TIMES[chosen[0]]);
+        });
     }
 
     private void accents() {

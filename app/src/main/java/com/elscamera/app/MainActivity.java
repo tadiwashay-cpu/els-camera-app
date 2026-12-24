@@ -120,7 +120,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
     private int device, display; // how the phone and the screen are turned (see Turn)
     private int flashMode;
     private boolean torch;
-    private float zoom = 1.0f;
+    private float zoom = 1.0f, shownZoom = 1.0f; // where it goes, and where it is now
     private boolean photoBusy;
     private VideoRecorder recorder;
     private boolean stopping, quiet;
@@ -374,14 +374,14 @@ public class MainActivity extends Activity implements CameraController.Listener,
         }
         if( now != camera ) {
             camera = now;
-            zoom = 1.0f;
+            zoom = shownZoom = 1.0f;
             buildZoom();
         }
         manualPanel.use(camera, video ? 1000000000L / FPS : 0);
         controller.setManual(manualPanel.get());
         watcher.set(prefs.getBoolean(Prefs.HISTOGRAM, false), prefs.getBoolean(Prefs.ZEBRA, false), prefs.getBoolean(Prefs.PEAKING, false), accent);
         overlay.setGrid(prefs.getBoolean(Prefs.GRID, true));
-        overlay.setTall(video && prefs.getBoolean(ElsFinisher.PREF_TALL, false));
+        overlay.setTall(video && (prefs.getBoolean(ElsFinisher.PREF_TALL, false) || ElsFinishService.wantsCopies(this)));
         List<Dim> sizes = camera.videoSizes(Prefs.failedSizes(this, camera.id));
         videoSize = Sizes.pickVideo(sizes, Dim.parse(prefs.getString(Prefs.VIDEO_SIZE, null)));
         if( video && !prefs.getBoolean(ElsPhoneCheck.PREF_DONE, false) ) {
@@ -659,7 +659,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         controller.setLapse(every);
         recorder.setLessWind(prefs.getBoolean(Prefs.WIND, false));
         recorder.setVoice(prefs.getBoolean(Prefs.VOICE, false));
-        controller.setFaceSink(prefs.getBoolean(ElsFinisher.PREF_TALL, false) && kind != LAPSE ? recorder : null);
+        controller.setFaceSink((prefs.getBoolean(ElsFinisher.PREF_TALL, false) || ElsFinishService.wantsCopies(this)) && kind != LAPSE ? recorder : null);
         recorder.start();
         overlay.setKeep(true);
         if( plan.way == Plan.Way.LIVE && videoSize.pixels() >= prefs.getLong(ElsPhoneCheck.PREF_LIVE_SLOW_PIXELS, Long.MAX_VALUE) )
@@ -952,11 +952,26 @@ public class MainActivity extends Activity implements CameraController.Listener,
         photoKind(Prefs.RAW, nightOn() || !prefs.getBoolean(Prefs.RAW, false));
     }
 
-    private void setZoom(float z) {
+    /** @param slower How many times slower than usual. */
+    private void rideZoom(float z, int slower) {
         if( camera == null )
             return;
         zoom = Zoom.limit(z, camera.zoomMin, camera.zoomMax);
-        controller.setZoom(zoom);
+        controller.rideZoom(zoom, (long)prefs.getInt(Prefs.ZOOM_MS, Prefs.ZOOM_TIMES[1]) * slower, com.elscamera.camera.ZoomRide.Curve.read(prefs.getString(Prefs.ZOOM_CURVE, null)));
+    }
+
+    private void followZoom(float z) {
+        if( camera == null )
+            return;
+        zoom = Zoom.limit(z, camera.zoomMin, camera.zoomMax);
+        controller.followZoom(zoom);
+    }
+
+    @Override
+    public void zoomed(float zoom) {
+        if( camera == null )
+            return;
+        shownZoom = zoom;
         showZoom();
     }
 
@@ -992,6 +1007,19 @@ public class MainActivity extends Activity implements CameraController.Listener,
             ElsDiagnostics.error("opening the gallery", e);
             say(getString(R.string.cam_no_gallery));
         }
+    }
+
+    /** A copy for TikTok of the last video. */
+    private boolean offerCopy() {
+        if( recorder != null || newestUri == null || !MediaFiles.MP4.equals(newestType) )
+            return false;
+        final Uri uri = Uri.parse(newestUri);
+        new android.app.AlertDialog.Builder(this).setTitle(R.string.cam_share_copy).setMessage(ElsFinishService.isQueued(this, newestUri) ? R.string.cam_share_wait : R.string.cam_share_ask)
+                .setPositiveButton(android.R.string.ok, (d, w) -> {
+                    if( !ElsFinishService.isQueued(this, uri.toString()) )
+                        ElsFinishService.enqueueCopy(this, uri);
+                }).setNegativeButton(android.R.string.cancel, null).show();
+        return true;
     }
 
     /** Plays the last motion photo here: not every gallery can. */
@@ -1240,7 +1268,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         gallery.setBackground(frame);
         galleryFrame = new GalleryFrame(px(12), px(1), accent);
         gallery.setForeground(galleryFrame);
-        gallery.setOnLongClickListener(v -> playMotion());
+        gallery.setOnLongClickListener(v -> playMotion() || offerCopy());
         gallery.setClipToOutline(true);
         gallery.setOutlineProvider(new ViewOutlineProvider() {
             @Override
@@ -1318,7 +1346,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         @Override
         public void pinch(float factor) {
             if( ready )
-                setZoom(zoom * factor);
+                followZoom(zoom * factor);
         }
 
         @Override
@@ -1375,24 +1403,29 @@ public class MainActivity extends Activity implements CameraController.Listener,
         List<Float> buttons = Zoom.buttons(camera.zoomMin, camera.zoomMax);
         for(final float z : buttons) {
             TextView b = text(12, Color.WHITE, true);
-            b.setOnClickListener(v -> setZoom(z));
+            b.setOnClickListener(v -> rideZoom(z, 1));
+            b.setOnLongClickListener(v -> { // a long, slow one
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                rideZoom(z, 3);
+                return true;
+            });
             zoomRow.addView(b, new LinearLayout.LayoutParams(px(40), px(40)));
         }
         showZoom();
+        turnIcons(false);
     }
 
     private void showZoom() {
         List<Float> buttons = Zoom.buttons(camera.zoomMin, camera.zoomMax);
-        int chosen = Zoom.chosen(buttons, zoom);
+        int chosen = Zoom.chosen(buttons, shownZoom);
         for(int i = 0; i < zoomRow.getChildCount() && i < buttons.size(); i++) {
             TextView b = (TextView)zoomRow.getChildAt(i);
-            String z = Zoom.label(i == chosen ? zoom : buttons.get(i));
+            String z = Zoom.label(i == chosen ? shownZoom : buttons.get(i));
             b.setText(i == chosen ? z : z.substring(0, z.length() - 1));
             b.setContentDescription(getString(R.string.cam_zoom, z));
             b.setTextColor(i == chosen ? accent : Color.WHITE);
             b.setBackground(i == chosen ? shape(0x24ffffff, px(20)) : null);
         }
-        turnIcons(false);
     }
 
     /** Brings every part in line with what is going on. */

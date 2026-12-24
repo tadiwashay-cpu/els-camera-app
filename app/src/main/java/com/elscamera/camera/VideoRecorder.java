@@ -742,7 +742,8 @@ public final class VideoRecorder implements SoundRecorder.Sink {
         }
         if( !later && !journal.delete() )
             ElsDiagnostics.event("couldn't delete " + journal);
-        if( kept && plan.way == Plan.Way.AFTER && !Uri.EMPTY.equals(uri) ) {
+        boolean copy = kept && !Uri.EMPTY.equals(uri) && ElsFinishService.wantsCopies(app);
+        if( kept && (copy || plan.way == Plan.Way.AFTER) && !Uri.EMPTY.equals(uri) ) {
             synchronized( faces ) {
                 if( faces.size() > 0 )
                     ElsFinishService.keepFaces(app, uri, faces);
@@ -750,6 +751,8 @@ public final class VideoRecorder implements SoundRecorder.Sink {
         }
         if( kept && plan.way == Plan.Way.AFTER && !Uri.EMPTY.equals(uri) )
             ElsFinishService.enqueue(app, uri, plan.focal, plan.crop, plan.sharpness, plan.extra);
+        else if( copy )
+            ElsFinishService.enqueueCopy(app, uri); // after finishing, that queues it itself
         report(uri);
         handler.post(this::close);
     }

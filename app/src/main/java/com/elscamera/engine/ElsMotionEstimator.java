@@ -108,6 +108,9 @@ public class ElsMotionEstimator {
     private final double[] qy = new double[maxPoints];
     private final boolean[] ok = new boolean[maxPoints];
     private final boolean[] inlier = new boolean[maxPoints];
+    private final double[] ux = new double[maxPoints], uy = new double[maxPoints]; // see takeOutZoom()
+    private final int[] pairs = new int[maxPoints];
+    private final double[] ratios = new double[400];
 
     private double[] prediction = ElsMath.identity();
     private double[] lastGood = ElsMath.identity(); // last trusted motion
@@ -279,7 +282,7 @@ public class ElsMotionEstimator {
                     System.arraycopy(qxSaved, 0, qx, 0, count);
                     System.arraycopy(qySaved, 0, qy, 0, count);
                     if( fit != null )
-                        markInliers(fit.rotation, fit.threshold);
+                        markInliers(fit);
                 }
             }
             result.tracked = countOk();
@@ -772,6 +775,7 @@ public class ElsMotionEstimator {
         int inliers;
         double rms;
         double threshold;
+        double zoom = 1.0;
     }
 
     private long nextRandom() {
@@ -788,8 +792,58 @@ public class ElsMotionEstimator {
         return new double[]{rx / n, ry / n, 1.0 / n};
     }
 
+    /** Where the points would have gone without the camera zooming (or moving closer): fills ux
+     *  and uy. A zoom moves the picture's edges by many pixels, which no turn of the camera
+     *  explains, so the rotation was lost while zooming. Two points far apart keep their distance
+     *  when the camera turns, and not when it zooms: the median over many pairs. (A very fast
+     *  turn stretches the picture too: see fitRotation().) Returns the zoom, 1 for none. */
+    private double findZoom() {
+        int n = 0;
+        for(int i = 0; i < count; i++) {
+            if( ok[i] )
+                pairs[n++] = i;
+        }
+        if( n < 12 )
+            return 1.0;
+        double least = 0.25 * width;
+        int found = 0;
+        for(int by = n / 2; by > n / 5 && found < ratios.length; by -= Math.max(1, n / 9)) {
+            for(int k = 0; k < n && found < ratios.length; k++) {
+                int a = pairs[k], b = pairs[(k + by) % n];
+                double before = Math.hypot(px[a] - px[b], py[a] - py[b]);
+                if( before >= least )
+                    ratios[found++] = Math.hypot(qx[a] - qx[b], qy[a] - qy[b]) / before;
+            }
+        }
+        if( found < 12 )
+            return 1.0;
+        java.util.Arrays.sort(ratios, 0, found);
+        double z = ratios[found / 2];
+        return Math.abs(z - 1.0) < 0.002 || z < 0.8 || z > 1.25 ? 1.0 : z; // more isn't a zoom in one frame
+    }
+
+    private void takeOutZoom(double z) {
+        for(int i = 0; i < count; i++) {
+            ux[i] = cx + (qx[i] - cx) / z;
+            uy[i] = cy + (qy[i] - cy) / z;
+        }
+    }
+
     /** RANSAC over 2-point rotations, then Gauss-Newton refinement on the inliers. Marks inlier[]. */
     private Fit fitRotation() {
+        Fit plain = fitRotation(1.0);
+        double z = findZoom();
+        if( z == 1.0 )
+            return plain;
+        Fit zoomed = fitRotation(z);
+        if( plain == null || (zoomed != null && zoomed.inliers >= 0.97 * plain.inliers && (zoomed.rms < plain.rms || zoomed.inliers > 1.1 * plain.inliers)) )
+            return zoomed;
+        markInliers(plain);
+        return plain;
+    }
+
+    private Fit fitRotation(double zoom) {
+        takeOutZoom(zoom);
         int[] idx = new int[count];
         int n = 0;
         for(int i = 0; i < count; i++) {
@@ -804,8 +858,8 @@ public class ElsMotionEstimator {
         for(int k = 0; k < n; k++) {
             int i = idx[k];
             a[k] = ray(px[i], py[i]);
-            b[k] = ray(qx[i], qy[i]);
-            flow[k] = Math.hypot(qx[i] - px[i], qy[i] - py[i]);
+            b[k] = ray(ux[i], uy[i]);
+            flow[k] = Math.hypot(ux[i] - px[i], uy[i] - py[i]);
         }
         // fast motion smears and skews the frame (rolling shutter), so allow more error then
         double[] sorted = flow.clone();
@@ -849,14 +903,15 @@ public class ElsMotionEstimator {
         Fit fit = new Fit();
         fit.rotation = r;
         fit.threshold = threshold;
-        markInliers(r, threshold);
+        fit.zoom = zoom;
+        markInliers(fit);
         double sum = 0.0;
         int c = 0;
         double[] m = ElsMath.toMatrix(r);
         for(int k = 0; k < n; k++) {
             int i = idx[k];
             if( inlier[i] && project(m, px[i], py[i], p) ) {
-                sum += (p[0] - qx[i]) * (p[0] - qx[i]) + (p[1] - qy[i]) * (p[1] - qy[i]);
+                sum += (p[0] - ux[i]) * (p[0] - ux[i]) + (p[1] - uy[i]) * (p[1] - uy[i]);
                 c++;
             }
         }
@@ -872,14 +927,17 @@ public class ElsMotionEstimator {
             int i = idx[k];
             if( !project(m, px[i], py[i], p) )
                 continue;
-            double ex = p[0] - qx[i], ey = p[1] - qy[i];
+            double ex = p[0] - ux[i], ey = p[1] - uy[i];
             if( ex * ex + ey * ey < t2 )
                 c++;
         }
         return c;
     }
 
-    private void markInliers(double[] rotation, double threshold) {
+    private void markInliers(Fit fit) {
+        takeOutZoom(fit.zoom);
+        double[] rotation = fit.rotation;
+        double threshold = fit.threshold;
         double[] m = ElsMath.toMatrix(rotation);
         double[] p = new double[2];
         double t2 = threshold * threshold;
@@ -887,7 +945,7 @@ public class ElsMotionEstimator {
             inlier[i] = false;
             if( !ok[i] || !project(m, px[i], py[i], p) )
                 continue;
-            double ex = p[0] - qx[i], ey = p[1] - qy[i];
+            double ex = p[0] - ux[i], ey = p[1] - uy[i];
             inlier[i] = ex * ex + ey * ey < t2;
         }
     }
@@ -905,7 +963,7 @@ public class ElsMotionEstimator {
         for(int k = 0; k < n; k++) {
             int i = idx[k];
             if( project(m0, px[i], py[i], p) ) {
-                double ex = p[0] - qx[i], ey = p[1] - qy[i];
+                double ex = p[0] - ux[i], ey = p[1] - uy[i];
                 if( ex * ex + ey * ey < t2 ) {
                     use[k] = true;
                     used++;
@@ -930,7 +988,7 @@ public class ElsMotionEstimator {
                 if( Z < 1.0e-6 )
                     continue;
                 double u = cx + focal * X / Z, v = cy + focal * Y / Z;
-                double eu = u - qx[i], ev = v - qy[i];
+                double eu = u - ux[i], ev = v - uy[i];
                 double e = Math.sqrt(eu * eu + ev * ev);
                 double weight = e < 1.0 ? 1.0 : 1.0 / e; // Huber with k = 1 pixel
                 // derivatives of X, Y, Z with respect to omega, for X' = exp(omega) X ~ X + omega x X:

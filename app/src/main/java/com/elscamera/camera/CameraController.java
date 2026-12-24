@@ -105,6 +105,9 @@ public class CameraController {
 
         void focused(boolean sharp);
 
+        /** The zoom is here now; called for every step of a smooth zoom. */
+        void zoomed(float zoom);
+
         /** Videos are now filmed at this many frames a second (fewer in the dark). */
         void frameRate(int fps);
     }
@@ -272,7 +275,8 @@ public class CameraController {
         }
         if( setup.camera != lastCamera ) {
             lastCamera = setup.camera;
-            zoom = newZoom = 1.0f;
+            zoom = 1.0f;
+            ride.jump(1.0f);
             smaller = 0;
             rawBroken = motionBroken = nightBroken = false;
             manual = Manual.AUTO; // the other camera has other values
@@ -495,19 +499,46 @@ public class CameraController {
         return readoutNs;
     }
 
-    private volatile float newZoom = 1.0f;
-    private final Runnable applyZoom = new Runnable() {
+    private final ZoomRide ride = new ZoomRide(1.0f);
+    private static final long ZOOM_MS = 33; // a step for every frame
+    private final Runnable zoomTick = new Runnable() {
         @Override
         public void run() {
-            zoom = newZoom;
+            handler.removeCallbacks(this);
+            long now = SystemClock.uptimeMillis();
+            zoom = ride.at(now);
             repeat();
+            final float at = zoom;
+            main.post(() -> listener.zoomed(at));
+            if( ride.isMoving() && session != null )
+                handler.postAtTime(this, now + ZOOM_MS);
         }
     };
 
-    public void setZoom(float zoom) {
-        newZoom = zoom;
-        handler.removeCallbacks(applyZoom); // only the newest while pinching
-        handler.post(applyZoom);
+    /** At once. */
+    public void setZoom(final float zoom) {
+        handler.post(() -> {
+            ride.jump(zoom);
+            zoomTick.run();
+        });
+    }
+
+    /** Along a curve, see ZoomRide.ride(). */
+    public void rideZoom(final float zoom, final long msForDouble, final ZoomRide.Curve curve) {
+        handler.post(() -> {
+            ride.ride(zoom, msForDouble, curve, SystemClock.uptimeMillis());
+            zoomTick.run();
+        });
+    }
+
+    /** Close behind the fingers. */
+    public void followZoom(final float zoom) {
+        handler.post(() -> {
+            boolean moving = ride.isMoving();
+            ride.follow(zoom, SystemClock.uptimeMillis());
+            if( !moving )
+                zoomTick.run();
+        });
     }
 
     private volatile int newExposure;

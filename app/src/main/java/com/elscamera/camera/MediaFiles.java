@@ -151,6 +151,43 @@ public final class MediaFiles {
         }
     }
 
+    /** Puts a finished video into the gallery as a new one. @param name Without extension. */
+    public static Uri addVideo(Context context, File video, String name) throws IOException {
+        Item item = create(context, name, MP4);
+        boolean whole = false;
+        try( java.io.InputStream in = new java.io.FileInputStream(video); OutputStream out = write(context, item) ) {
+            byte[] buffer = new byte[256 * 1024];
+            int n;
+            while( (n = in.read(buffer)) > 0 )
+                out.write(buffer, 0, n);
+            whole = true;
+        }
+        finally {
+            if( !whole )
+                delete(context, item);
+        }
+        return publish(context, item);
+    }
+
+    /** A video's name without extension, or null. */
+    public static String nameOf(Context context, Uri uri) {
+        String name = null;
+        if( "file".equals(uri.getScheme()) ) {
+            name = uri.getLastPathSegment();
+        }
+        else {
+            try( android.database.Cursor c = context.getContentResolver().query(uri, new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null) ) {
+                if( c != null && c.moveToFirst() )
+                    name = c.getString(0);
+            }
+            catch(RuntimeException e) {
+                ElsDiagnostics.error("the name of " + uri, e);
+            }
+        }
+        int dot = name != null ? name.lastIndexOf('.') : -1;
+        return dot > 0 ? name.substring(0, dot) : name;
+    }
+
     /** Only for files with nothing worth keeping in them. */
     static void delete(Context context, Item item) {
         try {

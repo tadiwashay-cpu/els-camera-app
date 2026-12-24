@@ -130,10 +130,12 @@ public class ElsFinishPost {
             throw new RuntimeException("OpenGL error " + error);
     }
 
-    private int viewX, viewY;
+    private int viewX, viewY, viewWidth, viewHeight;
 
     /** Where the whole picture goes on the output, if that only shows a part. */
-    public void setView(int x, int y) {
+    public void setView(int x, int y, int w, int h) {
+        viewWidth = w;
+        viewHeight = h;
         viewX = x;
         viewY = y;
     }
@@ -164,7 +166,7 @@ public class ElsFinishPost {
         if( moving )
             measureFlow(grey[index % 2], grey[(index + 1) % 2]);
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
-        GLES20.glViewport(viewX, viewY, width, height);
+        GLES20.glViewport(viewX, viewY, viewWidth, viewHeight);
         GLES20.glUseProgram(last);
         bind(last, 0, "sScene", scene[index % slots]);
         if( blend ) {
@@ -181,7 +183,7 @@ public class ElsFinishPost {
     /** Draws the frame halfway between frame index and the next, right after draw(index, true). */
     public void drawHalfway(int index) {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
-        GLES20.glViewport(viewX, viewY, width, height);
+        GLES20.glViewport(viewX, viewY, viewWidth, viewHeight);
         GLES20.glUseProgram(halfway);
         bind(halfway, 0, "sScene", scene[index % slots]);
         bind(halfway, 1, "sFlow", halfA);
