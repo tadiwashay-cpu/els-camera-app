@@ -67,8 +67,8 @@ none of Open Camera's code.
   `GLIDE` looks steadier in numbers but swings past the end of a pan, and without `BEYOND`
   footsteps come out bigger: keep `testNoSwaying`.
   `ElsShutterMeter` measures the readout time from the tracks (Redmi 12C: about 0.5-0.6 of a frame).
-- Tracking: corners are looked for at half size, weak ones only while there are few points: 13 times
-  faster, and dark videos lose tracking half as often. GPU tracking live was looked at and turned
+- Tracking: corners are looked for at half size, weak ones only while there are few points: 10 times
+  faster (the whole measuring takes 44% less time on a computer), and dark videos lose tracking half as often. GPU tracking live was looked at and turned
   down: on the Redmi the GPU takes 7.5 ms a frame, the processor 2-6; the time went into
   finding points (22-74 ms in the old logs). The finisher now uses whichever is faster.
 - OIS: asked for wherever the lens has it (it also takes away blur); ELS measures the picture that
