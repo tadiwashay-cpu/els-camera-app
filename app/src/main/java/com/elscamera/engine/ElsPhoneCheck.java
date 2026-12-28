@@ -29,7 +29,7 @@ public class ElsPhoneCheck {
     public static final String PREF_WHEN = "preference_els_when";
     public static final String WHEN_AUTO = "auto", WHEN_LIVE = "live", WHEN_AFTER = "after";
     /** The speed test was done, or skipped. */
-    public static final String PREF_DONE = "els_phone_check_v1";
+    public static final String PREF_DONE = "els_phone_check_v2"; // asked again since the measuring got faster
     private static final String PREF_ANALYSIS_MS = "els_phone_check_analysis_ms", PREF_GPU_MS = "els_phone_check_gpu_ms";
     /** Learned: recordings this many pixels or more couldn't keep up with live stabilization. */
     public static final String PREF_LIVE_SLOW_PIXELS = "els_live_slow_pixels";
@@ -114,7 +114,8 @@ public class ElsPhoneCheck {
 
     /** Saves the test's result; null if it was skipped (then memory and learning decide). */
     public static void save(Context context, Result result) {
-        SharedPreferences.Editor editor = PreferenceManager.getDefaultSharedPreferences(context).edit().putBoolean(PREF_DONE, true);
+        SharedPreferences.Editor editor = PreferenceManager.getDefaultSharedPreferences(context).edit().putBoolean(PREF_DONE, true)
+                .remove(PREF_LIVE_SLOW_PIXELS); // learned with an older ELS, or to be learned again
         if( result != null )
             editor.putFloat(PREF_ANALYSIS_MS, result.analysisMs).putFloat(PREF_GPU_MS, result.gpuMs);
         editor.apply();

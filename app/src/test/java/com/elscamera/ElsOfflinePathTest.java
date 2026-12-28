@@ -4,6 +4,8 @@ import com.elscamera.engine.ElsMath;
 import com.elscamera.engine.ElsOfflinePath;
 import com.elscamera.engine.ElsWarp;
 
+import com.elscamera.camera.LevelTrack;
+
 import org.junit.Test;
 
 import java.util.Random;
@@ -124,7 +126,8 @@ public class ElsOfflinePathTest {
                 assertTrue("frame " + k + " doesn't fit", warp.fitFraction(path.correction(k), path.rate(k)) > 0.98);
         }
         System.out.println("sway left: normal " + left[0] + ", gimbal " + left[1]);
-        assertTrue("sway left: normal " + left[0] + ", gimbal " + left[1], left[1] < 0.5 * left[0]);
+        // of a sway of 0.02 either way
+        assertTrue("sway left: normal " + left[0] + ", gimbal " + left[1], left[0] < 0.004 && left[1] < 0.0015);
     }
 
     @Test
@@ -133,12 +136,9 @@ public class ElsOfflinePathTest {
         double[][] m = motions(handheld(n, 0.004, 0.0, 2));
         ElsWarp warp = warp();
         ElsOfflinePath path = new ElsOfflinePath(warp, m, FPS);
-        double ramp = 1.0 / (0.5 * FPS) + 1.0e-9;
         for(int k = 0; k < n; k++) {
             assertTrue("frame " + k + " doesn't fit", warp.fitFraction(path.correction(k), path.rate(k)) > 0.98);
             if( k > 0 ) {
-                double step = Math.abs(path.strength(k) - path.strength(k - 1));
-                assertTrue("frame " + k + " strength jumps by " + step, step <= ramp);
                 double fstep = Math.abs(path.fraction(k) - path.fraction(k - 1));
                 assertTrue("frame " + k + " fraction jumps by " + fstep, fstep <= 1.0 / (0.3 * FPS) + 1.0e-9);
             }
@@ -146,6 +146,89 @@ public class ElsOfflinePathTest {
         // still steadier than the raw camera
         double[][] real = chain(m);
         assertTrue(shake(virtual(real, path), 30, n - 30) < 0.6 * shake(real, 30, n - 30));
+    }
+
+    /** The first and last frames used to be left as filmed. */
+    @Test
+    public void startAndEndAreSteady() {
+        int n = 300;
+        double[][] m = motions(handheld(n, 0.0008, 0.0, 5));
+        double[][] real = chain(m), steady = virtual(real, new ElsOfflinePath(warp(), m, FPS));
+        assertTrue(shake(steady, 0, 25) < 0.1 * shake(real, 0, 25));
+        assertTrue(shake(steady, n - 25, n) < 0.1 * shake(real, n - 25, n));
+    }
+
+    @Test
+    public void lostFramesInAPanAreFilledIn() {
+        int n = 200;
+        double[][] rv = new double[n][3];
+        for(int k = 0; k < n; k++)
+            rv[k][1] = 0.006 * k;
+        double[][] m = motions(rv), real = chain(m);
+        for(int k = 80; k < 84; k++)
+            m[k] = null;
+        ElsOfflinePath path = new ElsOfflinePath(warp(), m, FPS);
+        double off = ElsMath.angle(ElsMath.mul(ElsMath.conj(path.relative(120, 60)), ElsMath.mul(ElsMath.conj(real[60]), real[120])));
+        assertTrue("off by " + off, off < 0.006); // of 0.024 lost
+        // one at each end, and nothing known at all
+        m[1] = m[n - 1] = null;
+        for(double[] v : ElsOfflinePath.fillGaps(m, FPS))
+            assertTrue(v == null || ElsMath.angle(v) < 0.0061);
+    }
+
+    /** Filmed 2 degrees askew, upright and with the phone on its side: gravity puts it right. */
+    @Test
+    public void horizonIsLevelled() {
+        int n = 300;
+        double tilt = Math.toRadians(2.0);
+        for(int side = 0; side < 2; side++) {
+            double[][] m = motions(handheld(n, 0.0004, 0.0, 8)), real = chain(m), g = new double[n][];
+            Random random = new Random(9);
+            // down in the first frame, and so in the world
+            double a = tilt + (side == 0 ? 0.0 : Math.PI / 2);
+            double[] world = {Math.sin(a), Math.cos(a), 0.0};
+            for(int k = 0; k < n; k++) {
+                g[k] = ElsMath.apply(ElsMath.toMatrix(ElsMath.conj(real[k])), world);
+                for(int i = 0; i < 3; i++)
+                    g[k][i] += 0.05 * random.nextGaussian(); // a hand shakes the sensor too
+                if( k % 7 == 0 )
+                    g[k] = null;
+            }
+            ElsWarp warp = new ElsWarp(1920, 1080, 0.8, 1.2);
+            ElsOfflinePath path = new ElsOfflinePath(warp, m, FPS, false, g);
+            double[][] steady = virtual(real, path);
+            double worst = 0.0;
+            for(int k = 0; k < n; k++) {
+                double[] v = ElsMath.apply(ElsMath.toMatrix(ElsMath.conj(steady[k])), world);
+                double off = side == 0 ? Math.atan2(v[0], v[1]) : Math.atan2(-v[1], v[0]);
+                worst = Math.max(worst, Math.abs(off));
+                assertTrue(warp.fitFraction(path.correction(k), path.rate(k)) > 0.98);
+            }
+            System.out.println("levelled to within " + Math.toDegrees(worst) + " deg");
+            assertTrue(worst < Math.toRadians(0.6));
+        }
+    }
+
+    @Test
+    public void cropSuitsTheVideo() {
+        double[][] still = motions(handheld(300, 0.0001, 0.0, 6)), rough = motions(handheld(300, 0.005, 0.0, 7));
+        double less = ElsOfflinePath.chooseCrop(1920, 1080, 0.8, 0.5, still, FPS, false, 1.15);
+        double more = ElsOfflinePath.chooseCrop(1920, 1080, 0.8, 0.5, rough, FPS, false, 1.15);
+        System.out.println("crop for a still video " + less + ", for a rough one " + more);
+        assertTrue(less < 1.15 && less >= 1.08);
+        assertTrue(more > 1.15 && more <= 1.35);
+    }
+
+    @Test
+    public void levelIsKeptWithTheFaces() {
+        LevelTrack t = new LevelTrack();
+        t.add(0, new double[]{0.0, 1.0, 0.0});
+        t.add(33000, new double[]{0.1, 0.99, -0.05});
+        String text = "0 0.500 0.500 0.100\n" + t.write() + "g 66";
+        LevelTrack back = LevelTrack.read(text);
+        assertTrue(back.size() == 2 && com.elscamera.camera.FaceTrack.read(text).size() == 1);
+        double[][] at = back.at(java.util.Arrays.asList(5000L, 38000L, 900000L));
+        assertTrue(at[0][1] == 1.0 && Math.abs(at[1][0] - 0.1) < 1.0e-9 && at[2] == null);
     }
 
     @Test

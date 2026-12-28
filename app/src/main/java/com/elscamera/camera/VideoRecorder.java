@@ -22,6 +22,7 @@ import com.elscamera.app.ElsFinishService;
 import com.elscamera.app.R;
 import com.elscamera.engine.ElsBitrate;
 import com.elscamera.engine.ElsFrameMeter;
+import com.elscamera.engine.ElsGravity;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -108,6 +109,10 @@ public final class VideoRecorder implements SoundRecorder.Sink {
     private final CountDownLatch cameraDone = new CountDownLatch(1);
     private final ElsFrameMeter meter = new ElsFrameMeter();
     private volatile CameraController camera; // only for the log
+    private CameraInfo levelFor;
+    private volatile ElsGravity gravity;
+    private final double[] down = new double[3];
+    private final LevelTrack level = new LevelTrack(); // written by one thread, read when that is over
 
     // recorder thread
     private MediaCodec encoder;
@@ -182,6 +187,18 @@ public final class VideoRecorder implements SoundRecorder.Sink {
         synchronized( faces ) {
             faces.add(us, x, y, size);
         }
+    }
+
+    /** Before start(): the camera's position, to note which way is down while filming a video that is
+     *  stabilized afterwards; null for not doing that. */
+    public void setLevel(CameraInfo info) {
+        levelFor = info;
+    }
+
+    private void noteDown(long timeUs) {
+        ElsGravity g = gravity;
+        if( g != null && g.get(timeUs * 1000, down) )
+            level.add(timeUs - firstUs, down);
     }
 
     /** For the log's camera frame rate. */
@@ -267,6 +284,11 @@ public final class VideoRecorder implements SoundRecorder.Sink {
             if( fileProblem[0] != null )
                 throw fileProblem[0];
             ElsDiagnostics.setRecording(true);
+            if( levelFor != null && plan.way == Plan.Way.AFTER && plan.crop > 1.0 ) {
+                ElsGravity g = new ElsGravity(app, levelFor.sensorTurn, levelFor.front);
+                if( g.start() )
+                    gravity = g;
+            }
             encoder.start();
         }
         catch(IOException | RuntimeException e) {
@@ -520,6 +542,7 @@ public final class VideoRecorder implements SoundRecorder.Sink {
         if( key && !settingsSent )
             sendSettings(data);
         add(new Packet(Mp4Writer.VIDEO, data, us, key));
+        noteDown(info.presentationTimeUs);
     }
 
     @Override
@@ -745,8 +768,8 @@ public final class VideoRecorder implements SoundRecorder.Sink {
         boolean copy = kept && !Uri.EMPTY.equals(uri) && ElsFinishService.wantsCopies(app);
         if( kept && (copy || plan.way == Plan.Way.AFTER) && !Uri.EMPTY.equals(uri) ) {
             synchronized( faces ) {
-                if( faces.size() > 0 )
-                    ElsFinishService.keepFaces(app, uri, faces);
+                if( faces.size() > 0 || level.size() > 0 )
+                    ElsFinishService.keepFaces(app, uri, faces, level);
             }
         }
         if( kept && plan.way == Plan.Way.AFTER && !Uri.EMPTY.equals(uri) )
@@ -780,6 +803,8 @@ public final class VideoRecorder implements SoundRecorder.Sink {
 
     /** Recorder thread, last of all: frees the encoder, once the camera has let go of it. */
     private void close() {
+        if( gravity != null )
+            gravity.stop();
         if( started ) {
             try {
                 if( !cameraDone.await(5, TimeUnit.SECONDS) )

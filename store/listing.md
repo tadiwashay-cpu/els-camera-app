@@ -13,6 +13,7 @@ picture itself and evens it out: while you film, or afterwards for the best resu
 - Finishing after filming, for phones that are too slow to do it live
 - Brighter video in the dark, and night photos made of several pictures
 - Vertical 9:16 videos that follow a face, clearer voices
+- Works together with optical stabilization (OIS) where the phone has it
 - Smooth zoom with a curve you draw yourself
 - A 9:16 copy of each video, ready to post
 - Sharpness your way, from none to the phone's maximum

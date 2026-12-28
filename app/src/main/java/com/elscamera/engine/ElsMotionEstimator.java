@@ -53,7 +53,7 @@ public class ElsMotionEstimator {
         public double rmsError; // pixel error of the agreeing points
         public long timeNs;
         /** Where the time went (for the log and for moving work to the GPU): building the
-         *  pyramid, tracking points, fitting the rotation, and gradients plus new points. */
+         *  pyramid, tracking points, fitting the rotation, and finding new points. */
         public long pyramidNs, trackNs, fitNs, pointsNs;
         /** Lock on a point: TARGET_NONE, TARGET_TRACKED (found in this frame), or
          *  TARGET_PREDICTED (not found, so placed where the camera's turn says a still point
@@ -94,8 +94,6 @@ public class ElsMotionEstimator {
 
     private float[][] prev = new float[LEVELS][];
     private float[][] cur = new float[LEVELS][];
-    private final float[][] prevGx = new float[LEVELS][];
-    private final float[][] prevGy = new float[LEVELS][];
     private boolean havePrev = false;
 
     // points in the previous frame, in level 0 pixels
@@ -123,6 +121,7 @@ public class ElsMotionEstimator {
     private final double[] tgx = new double[win * win];
     private final double[] tgy = new double[win * win];
     private final double[] cand = new double[win * win];
+    private final double[] wider = new double[(2 * TARGET_RADIUS + 3) * (2 * TARGET_RADIUS + 3)];
     // lock on a point
     private final double[] targetTpl, targetGx, targetGy, targetCand;
     private final double[] refTpl, refGx, refGy; // the target's look when chosen (full resolution)
@@ -158,7 +157,10 @@ public class ElsMotionEstimator {
     private static final double CHECK_AGREE = 0.9;
     private PointTracker pointTracker;
     private int trackerState = TRACKER_NONE;
-    private int checkTotal, checkAgree, checkFails;
+    private static final int CHECK_FRAMES = 12;
+    private int checkTotal, checkAgree, checkFails, checkFrames;
+    private long ownBest = Long.MAX_VALUE, theirBest = Long.MAX_VALUE, theirNs;
+    private boolean slower;
     private final double[] guessX = new double[GRID_X * GRID_Y], guessY = new double[GRID_X * GRID_Y];
     private final boolean[] guessOk = new boolean[GRID_X * GRID_Y];
     private final double[] extX = new double[GRID_X * GRID_Y], extY = new double[GRID_X * GRID_Y], extErr = new double[GRID_X * GRID_Y];
@@ -185,18 +187,14 @@ public class ElsMotionEstimator {
         // positions are pixel indices (pixel centres), so the image centre is at (width - 1) / 2
         this.cx = 0.5 * (width - 1);
         this.cy = 0.5 * (height - 1);
-        int cellWidth = width / GRID_X + 2;
-        cornerProducts = new double[3 * (cellWidth + 8)];
-        for(int i = 0; i < 5; i++)
-            cornerRows[i] = new double[3 * (cellWidth / 2 + 2)];
+        for(int i = 0; i < 3; i++)
+            cornerRows[i] = new float[3 * (width / GRID_X / 2 + 6)];
         int w = width, h = height;
         for(int l = 0; l < LEVELS; l++) {
             levelWidth[l] = w;
             levelHeight[l] = h;
             prev[l] = new float[w * h];
             cur[l] = new float[w * h];
-            prevGx[l] = new float[w * h];
-            prevGy[l] = new float[w * h];
             w /= 2;
             h /= 2;
         }
@@ -302,6 +300,8 @@ public class ElsMotionEstimator {
             }
             if( result.status != STATUS_LOST ) {
                 result.rotation = fit.rotation;
+                if( shutterMeter != null )
+                    tellShutterMeter(fit);
                 prediction = fit.rotation;
                 lastGood = fit.rotation;
                 lostRun = 0;
@@ -310,6 +310,8 @@ public class ElsMotionEstimator {
             else {
                 result.rotation = guessWhenLost();
                 prediction = result.rotation;
+                if( shutterMeter != null )
+                    shutterMeter.gap();
                 keepTracked();
             }
         }
@@ -325,13 +327,38 @@ public class ElsMotionEstimator {
         prev = cur;
         cur = t;
         long t5 = System.nanoTime();
-        computeGradients();
         addNewPoints();
         havePrev = true;
         long end = System.nanoTime();
         result.pointsNs = end - t5;
         result.timeNs = end - start;
         return result;
+    }
+
+    private ElsShutterMeter shutterMeter;
+
+    /** Has the sensor's readout time measured on the way (null for not). */
+    public void setShutterMeter(ElsShutterMeter meter) {
+        shutterMeter = meter;
+    }
+
+    private void tellShutterMeter(Fit fit) {
+        if( Math.abs(fit.zoom - 1.0) > 0.002 ) {
+            shutterMeter.gap(); // zooming moves the picture in ways of its own
+            return;
+        }
+        double[] p = new double[4 * count];
+        int n = 0;
+        for(int i = 0; i < count; i++) {
+            if( !ok[i] || !inlier[i] )
+                continue;
+            p[4 * n] = px[i];
+            p[4 * n + 1] = py[i];
+            p[4 * n + 2] = qx[i];
+            p[4 * n + 3] = qy[i];
+            n++;
+        }
+        shutterMeter.add(fit.rotation, p, n);
     }
 
     /** The motion to assume for a frame we couldn't analyse (blur, a blank wall, a sudden
@@ -386,10 +413,8 @@ public class ElsMotionEstimator {
         boolean inside = targetX >= 0.0 && targetY >= 0.0 && targetX <= width - 1 && targetY <= height - 1;
         if( havePrev && inside ) {
             if( needReference ) {
-                // the frame the point was chosen in is now prev, with its gradients
-                window(prev[0], width, height, targetX, targetY, TARGET_RADIUS, refTpl);
-                window(prevGx[0], width, height, targetX, targetY, TARGET_RADIUS, refGx);
-                window(prevGy[0], width, height, targetX, targetY, TARGET_RADIUS, refGy);
+                // the frame the point was chosen in is now prev
+                template(prev[0], width, height, targetX, targetY, TARGET_RADIUS, refTpl, refGx, refGy);
                 needReference = false;
             }
             double[] out = new double[2];
@@ -408,7 +433,7 @@ public class ElsMotionEstimator {
                     referenceMisses = 0;
                 }
                 else if( ++referenceMisses >= REFERENCE_REFRESH ) {
-                    // can't take the current look yet (cur's gradients come after the swap)
+                    // can't take the current look yet (this frame becomes prev after the swap)
                     needReference = true;
                     referenceMisses = 0;
                 }
@@ -540,23 +565,17 @@ public class ElsMotionEstimator {
         }
     }
 
-    /** Central-difference gradients of the (new) previous frame, at every level. */
-    private void computeGradients() {
-        for(int l = 0; l < LEVELS; l++) {
-            float[] img = prev[l];
-            float[] gx = prevGx[l];
-            float[] gy = prevGy[l];
-            int w = levelWidth[l], h = levelHeight[l];
-            for(int y = 0; y < h; y++) {
-                int ym = Math.max(0, y - 1) * w;
-                int yp = Math.min(h - 1, y + 1) * w;
-                int row = y * w;
-                for(int x = 0; x < w; x++) {
-                    int xm = Math.max(0, x - 1);
-                    int xp = Math.min(w - 1, x + 1);
-                    gx[row + x] = 0.5f * (img[row + xp] - img[row + xm]);
-                    gy[row + x] = 0.5f * (img[yp + x] - img[ym + x]);
-                }
+    /** A patch and its gradients (central differences). Only made where a point is: gradients of
+     *  the whole picture took longer on a weak phone than the tracking itself. */
+    private void template(float[] img, int w, int h, double x, double y, int r, double[] out, double[] gx, double[] gy) {
+        int size = 2 * r + 3;
+        window(img, w, h, x, y, r + 1, wider);
+        for(int row = 0, k = 0; row < size - 2; row++) {
+            int at = (row + 1) * size + 1;
+            for(int col = 0; col < size - 2; col++, k++, at++) {
+                out[k] = wider[at];
+                gx[k] = 0.5 * (wider[at + 1] - wider[at - 1]);
+                gy[k] = 0.5 * (wider[at + size] - wider[at - size]);
             }
         }
     }
@@ -618,7 +637,9 @@ public class ElsMotionEstimator {
         boolean external = false;
         if( pointTracker != null && (trackerState == TRACKER_CHECKING || trackerState == TRACKER_TRUSTED) ) {
             try {
+                long start = System.nanoTime();
                 external = pointTracker.track(count, px, py, guessX, guessY, extX, extY, extErr);
+                theirNs = System.nanoTime() - start;
             }
             catch(RuntimeException e) {
                 trackerState = TRACKER_REJECTED; // it failed: don't use it again
@@ -630,6 +651,7 @@ public class ElsMotionEstimator {
                 accept(i, guessOk[i] ? extErr[i] : -1.0, extX[i], extY[i]);
             return;
         }
+        long start = System.nanoTime();
         for(int i = 0; i < count; i++) {
             ok[i] = false;
             if( !guessOk[i] )
@@ -639,8 +661,18 @@ public class ElsMotionEstimator {
                 checkPoint(error, out[0], out[1], extErr[i], extX[i], extY[i]);
             accept(i, error, out[0], out[1]);
         }
-        if( external && trackerState == TRACKER_CHECKING && checkTotal >= CHECK_POINTS )
-            trackerState = checkAgree >= CHECK_AGREE * checkTotal ? TRACKER_TRUSTED : TRACKER_REJECTED;
+        if( external && trackerState == TRACKER_CHECKING ) {
+            // the quickest frame of each: the first ones are slow in ways that pass
+            checkFrames++;
+            ownBest = Math.min(ownBest, System.nanoTime() - start);
+            theirBest = Math.min(theirBest, theirNs);
+            if( checkTotal >= CHECK_POINTS && checkFrames >= CHECK_FRAMES ) {
+                // on a phone with a slow GPU (Redmi 12C: 7.5 ms) this class is the faster one
+                boolean agrees = checkAgree >= CHECK_AGREE * checkTotal;
+                trackerState = agrees && theirBest < ownBest ? TRACKER_TRUSTED : TRACKER_REJECTED;
+                slower = agrees && trackerState == TRACKER_REJECTED;
+            }
+        }
     }
 
     private void accept(int i, double error, double nx, double ny) {
@@ -679,7 +711,9 @@ public class ElsMotionEstimator {
         trackerState = tracker != null ? TRACKER_CHECKING : TRACKER_NONE;
         checkTotal = 0;
         checkAgree = 0;
-        checkFails = 0;
+        checkFails = checkFrames = 0;
+        ownBest = theirBest = Long.MAX_VALUE;
+        slower = false;
     }
 
     public int getTrackerState() {
@@ -692,11 +726,11 @@ public class ElsMotionEstimator {
         switch( trackerState ) {
             case TRACKER_CHECKING: state = "checking"; break;
             case TRACKER_TRUSTED: state = "trusted"; break;
-            case TRACKER_REJECTED: state = "turned down"; break;
+            case TRACKER_REJECTED: state = slower ? "not needed, the processor is faster" : "turned down"; break;
             default: state = "none"; break;
         }
-        return String.format(java.util.Locale.US, "%s (agreed on %d of %d points compared, %d where only one lost the point)",
-                state, checkAgree, checkTotal, checkFails);
+        return String.format(java.util.Locale.US, "%s (agreed on %d of %d points compared, %d where only one lost the point; best frame %.1f ms, processor %.1f ms)",
+                state, checkAgree, checkTotal, checkFails, theirBest == Long.MAX_VALUE ? 0.0 : theirBest / 1.0e6, ownBest == Long.MAX_VALUE ? 0.0 : ownBest / 1.0e6);
     }
 
     /**
@@ -718,9 +752,7 @@ public class ElsMotionEstimator {
             double s = 1.0 / (1 << l);
             int w = levelWidth[l], h = levelHeight[l];
             double x = x0 * s, y = y0 * s;
-            window(prev[l], w, h, x, y, r, tpl);
-            window(prevGx[l], w, h, x, y, r, tgx);
-            window(prevGy[l], w, h, x, y, r, tgy);
+            template(prev[l], w, h, x, y, r, tpl, tgx, tgy);
             double a = 0.0, b = 0.0, c = 0.0;
             for(int k = 0; k < n; k++) {
                 a += tgx[k] * tgx[k];
@@ -1042,31 +1074,42 @@ public class ElsMotionEstimator {
         count = n;
     }
 
-    private final double[][] cornerRows = new double[5][];
+    private final float[][] cornerRows = new float[3][];
     /** Frames a grid cell without any corner (a wall, the dark) is left alone. */
     private final int[] resting = new int[GRID_X * GRID_Y];
-    private double[] cornerProducts;
     private double leastScore = MIN_CORNER_SCORE;
+    /** What a corner at half size has to score, against one at full size. By its sums it would be
+     *  1.44 (twice the gradient per pixel, 9 places and not 25), but there is far less noise in it,
+     *  so weaker ones can be trusted. Still weaker ones are only used while there are few points:
+     *  in dark videos tracking is then lost half as often. */
+    private static final double HALF_SIZE_SCORE = 0.9, WEAK_SCORE = 0.35;
+    private static final int ENOUGH_POINTS = 70;
+    private final int[] weakAt = new int[GRID_X * GRID_Y];
 
-    /** For `across` places two pixels apart, the sums of gx*gx, gx*gy and gy*gy over five pixels
-     *  of a row, the first starting at `from`. */
-    private void sumRow(float[] gxImg, float[] gyImg, int from, int across, double[] sums) {
-        double[] p = cornerProducts;
-        int n = 3 * (2 * across + 3);
-        for(int i = 0, at = from; i < n; i += 3, at++) {
-            double gxv = gxImg[at], gyv = gyImg[at];
-            p[i] = gxv * gxv;
-            p[i + 1] = gxv * gyv;
-            p[i + 2] = gyv * gyv;
-        }
-        for(int i = 0, k = 0; i < 3 * across; i++) {
-            sums[i] = p[k] + p[k + 3] + p[k + 6] + p[k + 9] + p[k + 12];
-            k += i % 3 == 2 ? 4 : 1; // the next value, or two pixels on
+    /** For `across` places of a row of the half size picture, from `at` on: gx*gx, gx*gy and
+     *  gy*gy, each summed over three pixels side by side. */
+    private static void sumRow(float[] img, int w, int at, int across, float[] sums) {
+        float xx1 = 0.0f, xy1 = 0.0f, yy1 = 0.0f, xx2 = 0.0f, xy2 = 0.0f, yy2 = 0.0f;
+        for(int i = -1, k = -6; i <= across; i++, k += 3) {
+            int p = at + i;
+            float gx = 0.5f * (img[p + 1] - img[p - 1]), gy = 0.5f * (img[p + w] - img[p - w]);
+            float xx = gx * gx, xy = gx * gy, yy = gy * gy;
+            if( k >= 0 ) {
+                sums[k] = xx + xx1 + xx2;
+                sums[k + 1] = xy + xy1 + xy2;
+                sums[k + 2] = yy + yy1 + yy2;
+            }
+            xx2 = xx1;
+            xy2 = xy1;
+            yy2 = yy1;
+            xx1 = xx;
+            xy1 = xy;
+            yy1 = yy;
         }
     }
 
     /** Adds the best corner in each grid cell that has no point yet. Works on prev (the frame
-     *  just analysed), whose gradients are ready.
+     *  just analysed), at half size: a quarter of the work, and less noise.
      */
     private void addNewPoints() {
         boolean[] occupied = new boolean[GRID_X * GRID_Y];
@@ -1076,10 +1119,10 @@ public class ElsMotionEstimator {
             if( gx >= 0 && gx < GRID_X && gy >= 0 && gy < GRID_Y )
                 occupied[gy * GRID_X + gx] = true;
         }
-        float[] gxImg = prevGx[0];
-        float[] gyImg = prevGy[0];
+        float[] img = prev[1];
+        int w = levelWidth[1], h = levelHeight[1], border = BORDER / 2;
         boolean half = light;
-        int limit = half ? maxPoints / 2 : maxPoints;
+        int limit = half ? maxPoints / 2 : maxPoints, weak = 0;
         for(int cell = 0; cell < GRID_X * GRID_Y && count < limit; cell++) {
             if( occupied[cell] )
                 continue;
@@ -1090,49 +1133,55 @@ public class ElsMotionEstimator {
                 resting[cell]--;
                 continue;
             }
-            int x0 = Math.max(BORDER, cxCell * width / GRID_X);
-            int x1 = Math.min(width - BORDER, (cxCell + 1) * width / GRID_X);
-            int y0 = Math.max(BORDER, cyCell * height / GRID_Y);
-            int y1 = Math.min(height - BORDER, (cyCell + 1) * height / GRID_Y);
-            double bestScore = leastScore;
+            int x0 = Math.max(border, cxCell * w / GRID_X), x1 = Math.min(w - border, (cxCell + 1) * w / GRID_X);
+            int y0 = Math.max(border, cyCell * h / GRID_Y), y1 = Math.min(h - border, (cyCell + 1) * h / GRID_Y);
+            int across = x1 - x0;
+            float bestScore = (float)(WEAK_SCORE * leastScore);
             int bestX = -1, bestY = -1;
-            // the 5x5 sums share most of their work: each pixel's products and each row's sums
-            // of five are made once. In the dark, where few cells find a point, this runs over
-            // the whole frame every time (74 of 88 ms a frame on a Redmi 12C before)
-            int across = x1 > x0 ? (x1 - x0 + 1) / 2 : 0;
-            int[] rowOf = {-1, -1, -1, -1, -1};
-            for(int y = y0; y < y1; y += 2) {
-                for(int dy = -2; dy <= 2; dy++) {
-                    int row = y + dy, slot = row % 5;
-                    if( rowOf[slot] == row )
+            float[] above = cornerRows[0], here = cornerRows[1], below = cornerRows[2];
+            if( across > 0 && y1 > y0 ) {
+                sumRow(img, w, (y0 - 1) * w + x0, across, above);
+                sumRow(img, w, y0 * w + x0, across, here);
+            }
+            for(int y = y0; y < y1 && across > 0; y++) {
+                sumRow(img, w, (y + 1) * w + x0, across, below);
+                for(int i = 0, k = 0; i < across; i++, k += 3) {
+                    float a = above[k] + here[k] + below[k], c = above[k + 2] + here[k + 2] + below[k + 2];
+                    // the score is never more than the smaller of the two
+                    if( a <= bestScore || c <= bestScore )
                         continue;
-                    rowOf[slot] = row;
-                    sumRow(gxImg, gyImg, row * width + x0 - 2, across, cornerRows[slot]);
-                }
-                for(int i = 0; i < across; i++) {
-                    int x = x0 + 2 * i, at = 3 * i;
-                    double a = 0.0, b = 0.0, c = 0.0;
-                    for(double[] row : cornerRows) {
-                        a += row[at];
-                        b += row[at + 1];
-                        c += row[at + 2];
-                    }
-                    double score = 0.5 * (a + c) - Math.sqrt(0.25 * (a - c) * (a - c) + b * b);
+                    float b = above[k + 1] + here[k + 1] + below[k + 1], d = 0.5f * (a - c);
+                    float score = 0.5f * (a + c) - (float)Math.sqrt(d * d + b * b);
                     if( score > bestScore ) {
                         bestScore = score;
-                        bestX = x;
+                        bestX = x0 + i;
                         bestY = y;
                     }
                 }
+                float[] t = above;
+                above = here;
+                here = below;
+                below = t;
             }
-            if( bestX >= 0 ) {
-                px[count] = bestX;
-                py[count] = bestY;
+            if( bestX >= 0 && bestScore < HALF_SIZE_SCORE * leastScore ) {
+                weakAt[weak++] = bestY * w + bestX;
+            }
+            else if( bestX >= 0 ) {
+                // the middle of the four pixels it stands for
+                px[count] = 2 * bestX + 0.5;
+                py[count] = 2 * bestY + 0.5;
                 count++;
             }
             else {
                 resting[cell] = 1 + cell % 3; // not all searched again in the same frame
             }
+        }
+        for(int i = 0; i < weak && count < Math.min(limit, ENOUGH_POINTS); i++) {
+            // spread over the picture: every seventh of them, seven times round
+            int at = weakAt[(int)((i * 7L) % weak + (weak % 7 == 0 ? i * 7L / weak : 0)) % weak];
+            px[count] = 2 * (at % w) + 0.5;
+            py[count] = 2 * (at / w) + 0.5;
+            count++;
         }
     }
 }

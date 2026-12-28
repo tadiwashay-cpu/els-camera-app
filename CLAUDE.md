@@ -59,6 +59,23 @@ none of Open Camera's code.
   container. Its own FAQ says players may then show 0:00 or play only the sound, so the
   container is probably made wrong on purpose so that TikTok leaves the video alone. Not
   proven: no file of theirs looked at yet. Our copy is a normal, correct MP4.
+- Build 9, steadier. Finishing: `ElsOfflinePath` solves for the calmest path inside the margin
+  (smoothing spline + limit per frame, ADMM; `ElsWarp.limit`), start and end included; lost frames
+  are filled in (`fillGaps`: the finisher passes null for them); the crop suits the video
+  (`chooseCrop`, 1.08-1.35); the horizon is levelled (`LevelTrack`, gravity kept in the faces file).
+  Live: `ElsPathSmoother.glide` plans over the lookahead and past it along a straight line. More
+  `GLIDE` looks steadier in numbers but swings past the end of a pan, and without `BEYOND`
+  footsteps come out bigger: keep `testNoSwaying`.
+  `ElsShutterMeter` measures the readout time from the tracks (Redmi 12C: about 0.5-0.6 of a frame).
+- Tracking: corners are looked for at half size, weak ones only while there are few points: 13 times
+  faster, and dark videos lose tracking half as often. GPU tracking live was looked at and turned
+  down: on the Redmi the GPU takes 7.5 ms a frame, the processor 2-6; the time went into
+  finding points (22-74 ms in the old logs). The finisher now uses whichever is faster.
+- OIS: asked for wherever the lens has it (it also takes away blur); ELS measures the picture that
+  comes out, so it corrects what is left. The phone's own electronic stabilization stays off.
+- Measured on the owner's 7 clips by block matching (not our tracker), before -> after, summed:
+  finishing typical jolt -19%, worst 5% -30%; live Standard typical -19%, worst -4%; live Extra
+  steady -5% / -11%. The bench was in a scratch folder: write it again if needed.
 - `design/mockups`: the approved screens (build 3). `design/logo`: the logo.
 - Java 17, no libraries so far. Tests: `./gradlew testDebugUnitTest`.
 - Without an Android SDK: compile with `javac` against Robolectric's android-all jar (Maven
@@ -145,11 +162,10 @@ front camera, long videos, a video cut off and recovered, leaving the app while 
 Seen working in logs: motion photos (0.1.4), 60 fps, motion blend, Signature colour, 0.995x, dark
 brightening when finishing. Not yet: sharpening, motion photos in Xiaomi's gallery, "Only while
 charging", 20 fps in the dark, the tablet, and all of build 6: settings by hand, slow motion,
-time-lapse, gimbal, all of builds 7 and 8, histogram, zebras, peaking (PixelCopy may give a turned picture on some
+time-lapse, gimbal, all of builds 7, 8 and 9, histogram, zebras, peaking (PixelCopy may give a turned picture on some
 phones), flat colours, wind, less ghosting.
 
 ## Ideas for later
 From the talk about other apps, not done: HEVC where it suits, 50 MP photos where offered, a
-180-degree shutter lock. GPU tracking while filming; a level horizon and less footstep bob when
-finishing (needs gravity stored with the video); true 120 fps slow motion where the camera has
+180-degree shutter lock. True 120 fps slow motion where the camera has
 it (see "high speed" in the log).

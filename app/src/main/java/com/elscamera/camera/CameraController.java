@@ -999,6 +999,12 @@ public class CameraController {
             b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new Range<>(fps[0], fps[1]));
         if( wanted.video && c.canTurnOffStabilization() )
             b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF); // ELS does that
+        // A lens that moves against the shake is left to do so, in photos and videos: it also takes
+        // away blur, which nothing can afterwards. ELS measures the picture as it comes out, so
+        // it only corrects what the lens has left. Only the phone's own electronic stabilization
+        // (above) would work against ELS.
+        if( c.steadyLens )
+            b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON);
         if( wanted.video && plainPicture && c.canTurnOffSharpening() )
             b.set(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_OFF);
         if( findFaces && c.faceMode )
@@ -1131,7 +1137,9 @@ public class CameraController {
                 ready = true;
                 tries = 0;
                 previewSince = SystemClock.elapsedRealtime();
-                ElsDiagnostics.event("preview is running");
+                Integer lens = result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE);
+                ElsDiagnostics.event("preview is running" + (wanted.camera.steadyLens ? ", moving lens (OIS) " + (lens == null ? "not reported" : lens == CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON ? "on" : "off") : "")
+                        + (readoutNs > 0 ? String.format(java.util.Locale.US, ", readout %.1f ms", readoutNs / 1.0e6) : ", readout not reported"));
                 main.post(listener::cameraReady);
             }
             if( request.getTag() != null && request.getTag() == triggerTag )

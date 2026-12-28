@@ -33,6 +33,7 @@ import com.elscamera.engine.ElsFinishPost;
 import com.elscamera.engine.ElsMath;
 import com.elscamera.engine.ElsMotionEstimator;
 import com.elscamera.engine.ElsOfflinePath;
+import com.elscamera.engine.ElsShutterMeter;
 import com.elscamera.engine.ElsRecordFile;
 import com.elscamera.engine.ElsRenderer;
 import com.elscamera.engine.ElsSharpen;
@@ -107,6 +108,11 @@ public class ElsFinisher {
     private final Uri input;
     private final double focalNorm;
     private double cropZoom;
+    private boolean autoCrop = true;
+    private com.elscamera.camera.LevelTrack level;
+    private double shakeRemoved;
+    private static final double USUAL_READOUT = 0.5;
+    private double readout = Double.NaN; // the sensor's readout time as a share of a frame, NaN: couldn't be told
     private boolean rollingShutter;
     private boolean copy; // see setCopy()
     private final File output;
@@ -284,6 +290,26 @@ public class ElsFinisher {
         speed = 0.5;
     }
 
+    /** Whether the crop may be changed to suit the video (on by default). */
+    public void setAutoCrop(boolean on) {
+        autoCrop = on;
+    }
+
+    /** Which way was down while it was filmed, to level the horizon with; null for not doing that. */
+    public void setLevel(com.elscamera.camera.LevelTrack track) {
+        level = track;
+    }
+
+    /** How much of the shake was taken out, 0 to 1. */
+    public double getShakeRemoved() {
+        return shakeRemoved;
+    }
+
+    /** The crop used. */
+    public double getCrop() {
+        return cropZoom;
+    }
+
     /** The calmest path (see ElsOfflinePath). */
     public void setCalm(boolean on) {
         calm = on;
@@ -442,14 +468,25 @@ public class ElsFinisher {
             if( speed != 1.0 && audioTrackIndex >= 0 )
                 slowSound(progress);
 
-            planCut();
-
             // plan the path
+            if( Double.isNaN(readout) )
+                readout = USUAL_READOUT;
+            else if( !copy )
+                notes += String.format(Locale.US, ", readout measured %.2f of a frame", readout);
+            double[][] m = motions.toArray(new double[0][]);
+            double filmedFor = cropZoom;
+            if( !copy && autoCrop )
+                cropZoom = ElsOfflinePath.chooseCrop(width, height, focalNorm, rollingShutter ? readout : 0.0, m, fps, calm, cropZoom);
+            if( cropZoom != filmedFor )
+                notes += String.format(Locale.US, ", crop changed from %.2f to %.2f to suit the video", filmedFor, cropZoom);
+            planCut();
             ElsWarp warp = new ElsWarp(width, height, focalNorm, cropZoom);
             if( rollingShutter )
-                warp.setReadoutFraction(0.5);
-            double[][] m = motions.toArray(new double[0][]);
-            ElsOfflinePath path = new ElsOfflinePath(warp, m, fps, calm);
+                warp.setReadoutFraction(readout);
+            boolean levelling = level != null && level.size() > 0 && !copy;
+            ElsOfflinePath path = new ElsOfflinePath(warp, m, fps, calm, levelling ? level.at(times) : null);
+            shakeRemoved = copy ? 0.0 : path.shakeRemoved();
+            notes += String.format(Locale.US, ", worst jolts %.1f px, %.0f%% less shake, horizon %s", path.roughness(), 100.0 * shakeRemoved, levelling ? "levelled (" + level.size() + " readings)" : "not levelled");
 
             // pass 2: draw and encode
             try {
@@ -845,8 +882,10 @@ public class ElsFinisher {
         file.scan(new ElsRecordFile.Visitor() {
             @Override
             public void record(int type, long at, int length) throws IOException {
-                if( type == MEASURE_END )
+                if( type == MEASURE_END ) {
                     all[0] = true;
+                    readout = new DataInputStream(new ByteArrayInputStream(file.read(at, length))).readDouble();
+                }
                 if( type != MEASURE_FRAME )
                     return;
                 DataInputStream in = new DataInputStream(new ByteArrayInputStream(file.read(at, length)));
@@ -890,7 +929,7 @@ public class ElsFinisher {
     }
 
     private String inputKey() {
-        return "3|" + input + "|" + inputSize() + "|" + width + "x" + height;
+        return "4|" + input + "|" + inputSize() + "|" + width + "x" + height;
     }
 
     private int analyse(ArrayList<double[]> motions, ArrayList<Long> times, Progress progress) throws IOException {
@@ -904,7 +943,9 @@ public class ElsFinisher {
                 resumed += ", carried on from an earlier try (" + (all ? "all" : String.valueOf(motions.size())) + " frames measured";
             if( !all ) {
                 measure(motions, times, lost, file, progress);
-                file.add(MEASURE_END);
+                ByteBuffer told = ByteBuffer.allocate(8);
+                told.putDouble(0, readout);
+                file.add(MEASURE_END, told);
             }
             if( !resumed.isEmpty() )
                 resumed += ")";
@@ -947,6 +988,8 @@ public class ElsFinisher {
         final ByteBuffer pixels = ByteBuffer.allocateDirect(aw * ah).order(ByteOrder.nativeOrder());
         final byte[] luma = new byte[aw * ah];
         final ElsMotionEstimator estimator = new ElsMotionEstimator(aw, ah, focalNorm);
+        final ElsShutterMeter shutter = new ElsShutterMeter(aw, ah, focalNorm);
+        estimator.setShutterMeter(shutter);
         final ElsGpuTracker[] gpu = {null};
         if( gles3 ) {
             try {
@@ -1032,12 +1075,13 @@ public class ElsFinisher {
                     boolean wasLost = result == null || result.status == ElsMotionEstimator.STATUS_LOST;
                     if( wasLost )
                         lost[0]++;
-                    double[] motion = result != null ? result.rotation : null;
+                    double[] motion = wasLost ? null : result.rotation; // the plan fills it in from the frames around it
                     motions.add(motion);
                     times.add(ptsUs);
                     saveMeasured(file, ptsUs, wasLost, motion);
                 }
             }, progress, 0.0f, 0.45f);
+            readout = shutter.getReadout();
         }
         finally {
             if( estimator.getTrackerState() != ElsMotionEstimator.TRACKER_NONE )
@@ -1106,7 +1150,7 @@ public class ElsFinisher {
 
     private Kept openKept() throws IOException {
         SharedPreferences p = colourPrefs;
-        String key = inputKey() + "|" + focalNorm + "|" + cropZoom + "|" + rollingShutter + noiseCleaning + motionBlur + motionBlend + sixty + speed + calm + (cut != null) + copy + "|" + soften + "|" + sharpen;
+        String key = inputKey() + "|" + focalNorm + "|" + cropZoom + "|" + (float)readout + "|" + rollingShutter + noiseCleaning + motionBlur + motionBlend + sixty + speed + calm + (level != null ? level.size() : 0) + (cut != null) + copy + "|" + soften + "|" + sharpen;
         if( p != null ) {
             StringBuilder look = new StringBuilder();
             for(float v : ElsRenderer.afterLookValues(p))

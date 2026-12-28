@@ -125,12 +125,19 @@ public class ElsFinishService extends Service {
         return false;
     }
 
+    private int lessShake; // percent, of the last video finished
+
     private static File facesFile(Context context, String video) {
         return new File(new File(context.getFilesDir(), "els_faces"), Integer.toHexString(video.hashCode()) + ".txt");
     }
 
     /** Keeps where faces were in a video until it is finished. Before enqueue(). */
     public static void keepFaces(Context context, Uri uri, com.elscamera.camera.FaceTrack faces) {
+        keepFaces(context, uri, faces, null);
+    }
+
+    /** @param level Which way was down, kept with them; or null. */
+    public static void keepFaces(Context context, Uri uri, com.elscamera.camera.FaceTrack faces, com.elscamera.camera.LevelTrack level) {
         File file = facesFile(context, uri.toString()), dir = file.getParentFile();
         if( !dir.isDirectory() && !dir.mkdirs() )
             return;
@@ -140,7 +147,7 @@ public class ElsFinishService extends Service {
                 f.delete();
         }
         try( java.io.FileOutputStream out = new java.io.FileOutputStream(file) ) {
-            out.write(faces.write().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            out.write((faces.write() + (level != null ? level.write() : "")).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
         }
         catch(IOException e) {
             ElsDiagnostics.error("keeping the faces", e); // the cut stays in the middle
@@ -148,18 +155,23 @@ public class ElsFinishService extends Service {
     }
 
     private com.elscamera.camera.FaceTrack faces(String video) {
+        return com.elscamera.camera.FaceTrack.read(kept(video));
+    }
+
+    /** What was kept with a video while it was filmed, or nothing. */
+    private String kept(String video) {
         File file = facesFile(this, video);
         if( file.length() > 0 && file.length() < 20000000 ) {
             byte[] all = new byte[(int)file.length()];
             try( java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(file)) ) {
                 in.readFully(all);
-                return com.elscamera.camera.FaceTrack.read(new String(all, java.nio.charset.StandardCharsets.US_ASCII));
+                return new String(all, java.nio.charset.StandardCharsets.US_ASCII);
             }
             catch(IOException e) {
                 ElsDiagnostics.error("reading the faces", e);
             }
         }
-        return new com.elscamera.camera.FaceTrack();
+        return "";
     }
 
     /** Whether a video is being recorded now. Finishing at the same time needs a second video
@@ -475,7 +487,7 @@ public class ElsFinishService extends Service {
             }
             NotificationManager nm = (NotificationManager)getSystemService(Context.NOTIFICATION_SERVICE);
             if( nm != null && (done > 0 || failed > 0) ) {
-                String text = failed == 0 ? getString(R.string.els_finish_done)
+                String text = failed == 0 ? done == 1 && lessShake >= 10 ? getString(R.string.els_finish_done_less, lessShake) : getString(R.string.els_finish_done)
                         : getString(R.string.els_finish_failed);
                 nm.notify(NOTIFICATION_ID + 1, buildNotification(text, -1, false));
             }
@@ -658,9 +670,12 @@ public class ElsFinishService extends Service {
                 ElsDiagnostics.event("finish-after: not enough free space to finish a " + (size >> 20) + " MB video, kept as filmed");
                 return false;
             }
-            ElsFinisher finisher = new ElsFinisher(this, uri, focal, crop, rollingShutter, job, out);
+            ElsFinisher finisher = new ElsFinisher(this, uri, focal, crop, rollingShutter && !lapse, job, out); // a time-lapse's frames say nothing about how the phone moved during one
+            finisher.setAutoCrop(crop > 1.0); // 1: ELS is off, and this is finished for something else
             boolean copy = isCopy(parts);
             finisher.setNoiseCleaning(!lapse && prefs.getBoolean(ElsFinisher.PREF_NR, true)); // a time-lapse's frames are too different
+            if( !lapse && !copy && prefs.getBoolean(ElsRenderer.PREF_HORIZON, ElsRenderer.PREF_HORIZON_DEFAULT) )
+                finisher.setLevel(com.elscamera.camera.LevelTrack.read(kept(parts[0])));
             finisher.setCalm(lapse || extra.contains(Plan.GIMBAL));
             if( prefs.getBoolean(ElsFinisher.PREF_TALL, false) )
                 finisher.setTall(faces(parts[0]));
@@ -716,10 +731,11 @@ public class ElsFinishService extends Service {
             setReplacing(out.getAbsolutePath() + "|" + uri);
             replace(uri, out);
             setReplacing("");
+            lessShake = (int)Math.round(100.0 * finisher.getShakeRemoved());
             ElsDiagnostics.event("finish-after: " + finisher.getSummary() + ", total "
                     + String.format(Locale.US, "%.1f", (System.currentTimeMillis() - start) / 1000.0) + " s, original replaced");
             if( wantsCopies(this) ) {
-                keepFaces(this, uri, faces(parts[0]).finished(finisher.getSpeed(), crop));
+                keepFaces(this, uri, faces(parts[0]).finished(finisher.getSpeed(), finisher.getCrop()));
                 enqueueCopy(this, uri);
             }
             return true;

@@ -656,6 +656,7 @@ public class MainActivity extends Activity implements CameraController.Listener,
         recorder.setCamera(controller);
         long every = kind == LAPSE ? faster() * 1000L / FPS : 0;
         recorder.setLapse(every);
+        recorder.setLevel(kind != LAPSE && prefs.getBoolean(ElsRenderer.PREF_HORIZON, ElsRenderer.PREF_HORIZON_DEFAULT) ? camera : null);
         controller.setLapse(every);
         recorder.setLessWind(prefs.getBoolean(Prefs.WIND, false));
         recorder.setVoice(prefs.getBoolean(Prefs.VOICE, false));

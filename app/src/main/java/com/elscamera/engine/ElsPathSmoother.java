@@ -3,13 +3,15 @@ package com.elscamera.engine;
 /** ELS: builds the camera path from frame-to-frame rotations and the steady "virtual" path the
  *  recording should follow. Plain Java so it can be unit tested on a PC.
  *
- *  Smoothing is a Gaussian average over the frames on both sides of each frame, so it needs the
- *  next few frames before a frame can be drawn (lookahead): ElsRenderer holds that many frames
- *  back. Because the window is symmetric, a steady pan passes through with no lag and needs no
- *  correction; only the jitter on top of it is removed.
+ *  ElsRenderer holds a few frames back (lookahead), so what the camera does next is known. For
+ *  each frame the steady camera's next moves are planned over those frames: it carries on the way
+ *  it was already turning, changes speed as little as it can, is drawn gently to where the real
+ *  camera points, and stays inside the crop margin in every frame that can be seen coming. Only
+ *  the first move is used; the next frame plans again. (It is ElsOfflinePath's planning, over a
+ *  fraction of a second. A steady pan needs no change of speed, so it is followed without lag.)
  *
- *  If the correction would show the edge of the frame, it is scaled down. The scaling starts a
- *  few frames early (the lookahead shows what's coming), and returns slowly, so it never jumps.
+ *  With a point locked on, the older way is used: a Gaussian average over the frames on both
+ *  sides, scaled down where it would show the edge of the frame.
  *
  *  It also gives the camera's rotation rate at each frame, for the rolling-shutter correction
  *  (see ElsWarp), and can lock the horizon: given the direction of gravity from the
@@ -61,9 +63,9 @@ public class ElsPathSmoother {
     // which way is down in the picture, chosen at the first estimate (so portrait clips work):
     // index into DOWN_X/DOWN_Y, or -1
     private int downAxis = -1;
-    private static final double[] DOWN_X = {0.0, 1.0, 0.0, -1.0};
-    private static final double[] DOWN_Y = {1.0, 0.0, -1.0, 0.0};
-    private static final double MIN_HORIZONTAL = 0.2; // gravity across the picture below this: looking up or down, no horizon
+    static final double[] DOWN_X = {0.0, 1.0, 0.0, -1.0};
+    static final double[] DOWN_Y = {1.0, 0.0, -1.0, 0.0};
+    static final double MIN_HORIZONTAL = 0.2; // gravity across the picture below this: looking up or down, no horizon
     private double lastRoll = 0.0;
 
     // lock on a point (fixation): the target's direction in world coordinates for each frame it
@@ -432,6 +434,205 @@ public class ElsPathSmoother {
      * real camera's rays, for ElsWarp. Call once per frame, in order, as it updates the ramping.
      */
     public double[] correction(int m) {
+        double[] c = targetId >= 0 ? averaged(m) : glide(m);
+        if( lastKnown >= 0 ) {
+            double[] steady = ElsMath.normalize(ElsMath.mul(orientationAt(m, Math.max(0, lastKnown - CAPACITY + 1)), c));
+            before = m == steadyAt + 1 ? last : null;
+            last = steady;
+            steadyAt = m;
+        }
+        return c;
+    }
+
+    // the steady camera (camera to world) at the last two frames corrected, if known
+    private double[] last, before;
+    private int steadyAt = -2;
+    /** How much slower a movement has to be to be kept than a Gaussian of the mode's width asks:
+     *  this way of smoothing remembers the movement so far, so it can do more with the same lookahead. */
+    // More than this, and the picture swings on past the end of a pan (2.5: by 4 degrees).
+    private static final double GLIDE = 1.35;
+    /** How far past the frames that can be seen the plan goes, in lookaheads. */
+    private static final double BEYOND = 1.0;
+    private static final double RHO = 3000.0, RELAX = 1.6;
+    private static final int ROUNDS = 2, STEPS = 25;
+
+    private double[] glide(int m) {
+        if( lastKnown < 0 )
+            return ElsMath.identity();
+        int oldest = Math.max(0, lastKnown - CAPACITY + 1);
+        m = Math.max(m, oldest);
+        easeSigma();
+        double[] rate = rate(m, oldest);
+        lastRate = rate;
+        int n = 1 + Math.max(0, Math.min(lookahead, lastKnown - m));
+        boolean known = last != null && steadyAt == m - 1;
+        // everything is counted from the steady camera of the frame before
+        double[] from = known ? last : orientationAt(m, oldest);
+        double[] earlier = known && before != null ? ElsMath.toRotationVector(ElsMath.mul(ElsMath.conj(from), before)) : null;
+        // What comes after the frames that can be seen: the camera is taken to go on along the
+        // straight line through its last and next movements. Without that, a sway about as long
+        // as the view ahead (footsteps) would be chased, and come out bigger than it went in.
+        int seen = n, back = Math.min(lookahead, m - oldest);
+        double[][] line = trend(from, m, back, seen - 1, oldest);
+        n = seen + (int)Math.ceil(BEYOND * lookahead);
+        double[][] real = new double[n][], wish = new double[n][], path = new double[n][3], rates = new double[n][];
+        for(int k = seen; k < n; k++) {
+            real[k] = new double[3];
+            for(int i = 0; i < 3; i++)
+                real[k][i] = line[0][i] + k * line[1][i];
+            wish[k] = levelRoll(m + seen - 1, oldest);
+        }
+        for(int k = 0; k < seen; k++) {
+            rates[k] = k == 0 ? rate : rate(m + k, oldest);
+            double[] level = levelRoll(m + k, oldest);
+            real[k] = ElsMath.toRotationVector(ElsMath.mul(ElsMath.conj(from), orientationAt(m + k, oldest)));
+            wish[k] = level;
+            if( k == 0 )
+                placedRoll = level[2];
+        }
+        Ahead[] free = new Ahead[3], held = new Ahead[3];
+        double[][] y = new double[n][3];
+        for(int i = 0; i < 3; i++) {
+            double cutoff = 0.83 / Math.max(1.0, GLIDE * sigma[i]);
+            double bend = 1.0 / (cutoff * cutoff * cutoff * cutoff);
+            free[i] = new Ahead(n, bend, 1.0, seen, earlier == null ? null : earlier[i], known);
+            held[i] = new Ahead(n, bend, 1.0 + RHO, seen, earlier == null ? null : earlier[i], known);
+            for(int k = 0; k < n; k++)
+                y[k][i] = real[k][i] + wish[k][i];
+            free[i].solve(y, path, i);
+        }
+        double[][] near = null, push = null;
+        double[] c = new double[3], share = new double[n];
+        java.util.Arrays.fill(share, 0.985);
+        for(int round = 0; round < ROUNDS; round++) {
+            boolean fits = true;
+            for(int k = 0; k < seen; k++) {
+                // turns don't quite add up like numbers: say again where the camera is, as seen
+                // from the path found so far
+                double[] q = ElsMath.mul(ElsMath.conj(orientationAt(m + k, oldest)), ElsMath.mul(from, ElsMath.fromRotationVector(path[k][0], path[k][1], path[k][2])));
+                double[] v = ElsMath.toRotationVector(q);
+                for(int i = 0; i < 3; i++)
+                    real[k][i] = path[k][i] - v[i];
+                double fit = warp.fitFraction(q, rates[k]);
+                fits &= fit >= 1.0;
+                if( round > 0 )
+                    share[k] *= Math.max(0.5, fit);
+            }
+            if( fits )
+                break;
+            if( near == null ) {
+                near = new double[n][];
+                push = new double[n][3];
+                for(int k = 0; k < n; k++)
+                    near[k] = path[k].clone();
+            }
+            for(int step = 0; step < STEPS; step++) {
+                for(int k = 0; k < seen; k++) {
+                    for(int i = 0; i < 3; i++) {
+                        double relaxed = RELAX * path[k][i] + (1.0 - RELAX) * near[k][i];
+                        c[i] = relaxed + push[k][i] - real[k][i];
+                        push[k][i] += relaxed;
+                    }
+                    warp.limit(c, rates[k], share[k]);
+                    for(int i = 0; i < 3; i++) {
+                        near[k][i] = real[k][i] + c[i];
+                        push[k][i] -= near[k][i];
+                        y[k][i] = (real[k][i] + wish[k][i] + RHO * (near[k][i] - push[k][i])) / (1.0 + RHO);
+                    }
+                }
+                for(int k = seen; k < n; k++)
+                    for(int i = 0; i < 3; i++)
+                        y[k][i] = (real[k][i] + wish[k][i]) / (1.0 + RHO); // see Ahead: hold is given per frame
+                for(int i = 0; i < 3; i++)
+                    held[i].solve(y, path, i);
+            }
+        }
+        double[] q = ElsMath.normalize(ElsMath.mul(ElsMath.conj(orientationAt(m, oldest)),
+                ElsMath.mul(from, ElsMath.fromRotationVector(path[0][0], path[0][1], path[0][2]))));
+        fraction = warp.fitFraction(q, rate);
+        modeFraction = fraction;
+        lastRoll = fraction * placedRoll;
+        return fraction >= 1.0 ? q : ElsMath.scale(q, fraction);
+    }
+
+    /** The straight line through the camera's turns from `back` frames before frame m to `ahead`
+     *  after it, seen from `from`: where it is at frame m, and how far it goes per frame. */
+    private double[][] trend(double[] from, int m, int back, int ahead, int oldest) {
+        double[] inverse = ElsMath.conj(from), s = new double[3], sk = new double[3];
+        double w = back + ahead + 1, mean = 0.5 * (ahead - back), var = 0.0;
+        for(int k = -back; k <= ahead; k++) {
+            double[] v = ElsMath.toRotationVector(ElsMath.mul(inverse, orientationAt(m + k, oldest)));
+            for(int i = 0; i < 3; i++) {
+                s[i] += v[i];
+                sk[i] += (k - mean) * v[i];
+            }
+            var += (k - mean) * (k - mean);
+        }
+        double[][] line = new double[2][3];
+        for(int i = 0; i < 3; i++) {
+            line[1][i] = var > 0.0 ? sk[i] / var : 0.0;
+            line[0][i] = s[i] / w - mean * line[1][i];
+        }
+        return line;
+    }
+
+    /** The turn that would level frame m's horizon, as a rotation vector (zero without the lock). */
+    private double[] levelRoll(int m, int oldest) {
+        return ElsMath.toRotationVector(withHorizon(m, oldest, ElsMath.identity()));
+    }
+
+    /** As ElsOfflinePath.Band, for a curve that carries on from two known values: the one just
+     *  before the first is 0, and the one before that is `earlier` (null: not known). */
+    private static final class Ahead {
+        private final int n;
+        private final double hold, start;
+        private final double[] d, l1, l2, x;
+
+        Ahead(int n, double bend, double hold, int seen, Double earlier, boolean known) {
+            this.n = n;
+            this.hold = hold;
+            this.start = earlier != null ? bend * earlier : 0.0;
+            d = new double[n];
+            l1 = new double[n];
+            l2 = new double[n];
+            x = new double[n];
+            double[] a = new double[n], b = new double[n], c = new double[n];
+            for(int k = 0; k < n; k++) {
+                a[k] += k < seen ? hold : 1.0;
+                // the change of speed between k - 2, k - 1 and k
+                if( k == 0 && earlier == null || k == 1 && !known )
+                    continue;
+                a[k] += bend;
+                if( k >= 1 ) {
+                    a[k - 1] += 4.0 * bend;
+                    b[k] -= 2.0 * bend;
+                }
+                if( k >= 2 ) {
+                    a[k - 2] += bend;
+                    b[k - 1] -= 2.0 * bend;
+                    c[k] += bend;
+                }
+            }
+            for(int k = 0; k < n; k++) {
+                double e2 = k >= 2 ? c[k] : 0.0;
+                double e1 = k >= 1 ? b[k] - (k >= 2 ? e2 * l1[k - 1] : 0.0) : 0.0;
+                l2[k] = k >= 2 ? e2 / d[k - 2] : 0.0;
+                l1[k] = k >= 1 ? e1 / d[k - 1] : 0.0;
+                d[k] = a[k] - l1[k] * e1 - l2[k] * e2;
+            }
+        }
+
+        void solve(double[][] y, double[][] out, int axis) {
+            for(int k = 0; k < n; k++)
+                x[k] = hold * y[k][axis] - (k == 0 ? start : l1[k] * x[k - 1]) - (k >= 2 ? l2[k] * x[k - 2] : 0.0);
+            for(int k = n - 1; k >= 0; k--)
+                x[k] = x[k] / d[k] - (k + 1 < n ? l1[k + 1] * x[k + 1] : 0.0) - (k + 2 < n ? l2[k + 2] * x[k + 2] : 0.0);
+            for(int k = 0; k < n; k++)
+                out[k][axis] = x[k];
+        }
+    }
+
+    private double[] averaged(int m) {
         if( lastKnown < 0 )
             return ElsMath.identity();
         int oldest = Math.max(0, lastKnown - CAPACITY + 1);

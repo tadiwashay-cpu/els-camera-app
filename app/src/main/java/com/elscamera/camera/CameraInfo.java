@@ -34,6 +34,8 @@ public final class CameraInfo {
     private final double sensorMm; // the active area's width
     public final int sensorTurn, sensorWidth, sensorHeight;
     public final int focusAreas, lightAreas;
+    /** The lens can move against the shake (O.I.S.). */
+    public final boolean steadyLens;
     public final int evMin, evMax;
     public final float evStep, zoomMin, zoomMax;
     public final CameraCharacteristics characteristics;
@@ -81,6 +83,8 @@ public final class CameraInfo {
         evStep = step != null ? step.floatValue() : 0.0f;
         focusModes = or(c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES));
         sharpenModes = or(c.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES));
+        int[] lens = or(c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION));
+        steadyLens = has(lens, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON);
         stabilizeModes = or(c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES));
 
         Range<Integer> iso = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
@@ -308,7 +312,7 @@ public final class CameraInfo {
         sb.append(String.format(Locale.US, ", zoom %.1f-%.1f %s", zoomMin, zoomMax, zoomRatio ? "ratio" : "crop"));
         sb.append(String.format(Locale.US, ", ev %d..%d x %.2f", evMin, evMax, evStep));
         sb.append(", fps ").append(java.util.Arrays.deepToString(fpsRanges));
-        sb.append(String.format(Locale.US, ", lens %.2f mm on %.2f mm", focalMm, sensorMm)).append(", sharpening off ").append(canTurnOffSharpening() ? "yes" : "no");
+        sb.append(String.format(Locale.US, ", lens %.2f mm on %.2f mm", focalMm, sensorMm)).append(", moving lens (OIS) ").append(steadyLens ? "yes" : "no").append(", sharpening off ").append(canTurnOffSharpening() ? "yes" : "no");
         sb.append(", iso ").append(isoMin).append("-").append(isoMax).append(", exposure ").append(timeMin / 1000).append("-").append(timeMax / 1000).append(" us, by hand ").append(canExpose ? "yes" : "no");
         sb.append(", nearest focus ").append(nearest).append(", white ").append(java.util.Arrays.toString(whites));
         try {

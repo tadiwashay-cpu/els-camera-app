@@ -37,7 +37,7 @@
     <string name="cam_style_auto_desc">Picks one of the first four as you film.</string>
     <string name="cam_horizon_heading">Level</string>
     <string name="cam_horizon">Keep the horizon level</string>
-    <string name="cam_horizon_desc">Up to a few degrees, while filming.</string>
+    <string name="cam_horizon_desc">Up to a few degrees, while filming and when finishing.</string>
     <string name="cam_night_photo">Night photo</string>
     <string name="cam_hold_still">Hold still\u2026</string>
     <string name="cam_night_busy">The last night photo is still being made.</string>
@@ -213,6 +213,7 @@
     <string name="els_finish_title">ELS</string>
     <string name="els_finish_working">Finishing stabilization</string>
     <string name="els_finish_done">Videos stabilized</string>
+    <string name="els_finish_done_less">Video stabilized: %1$d%% less shake</string>
     <string name="els_finish_failed">Some videos couldn\'t be stabilized and were kept as filmed</string>
     <string name="els_diagnostics">ELS diagnostics log</string>
     <string name="els_diagnostics_save">Save</string>

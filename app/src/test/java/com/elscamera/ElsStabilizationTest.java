@@ -933,6 +933,32 @@ public class ElsStabilizationTest {
         return Math.sqrt(sum / n);
     }
 
+    /** No rhythm may come out bigger than it went in, and a pan's end isn't overshot by much. */
+    @Test
+    public void testNoSwaying() {
+        for(int id : new int[]{ElsStabilizeMode.STANDARD, ElsStabilizeMode.WALK, ElsStabilizeMode.SUPER_STEADY}) {
+            for(double hz : new double[]{0.3, 0.5, 1.0, 1.6, 2.0, 3.0, 5.0}) {
+                ElsWarp warp = new ElsWarp(2560, 1440, FOCAL_NORM, 1.3);
+                double[][] path = new double[400][];
+                for(int k = 0; k < path.length; k++)
+                    path[k] = ElsMath.fromRotationVector(0.5 * DEG * Math.sin(2 * Math.PI * hz * k / 30.0), 0, 0);
+                double[][] steady = runSmoother(smootherFor(ElsStabilizeMode.get(id), warp), warp, path, null, null);
+                double gain = rmsPitch(steady, 200, 380) / rmsPitch(path, 200, 380);
+                assertTrue(ElsStabilizeMode.name(id) + " at " + hz + " Hz: " + gain, gain < 1.1);
+            }
+            ElsWarp warp = new ElsWarp(2560, 1440, FOCAL_NORM, 1.2);
+            double[][] path = new double[200][];
+            for(int k = 0; k < path.length; k++)
+                path[k] = ElsMath.fromRotationVector(0, 0.6 * DEG * Math.max(0, Math.min(60, k - 60)), 0);
+            double[][] steady = runSmoother(smootherFor(ElsStabilizeMode.get(id), warp), warp, path, null, null);
+            double most = 0.0;
+            for(double[] q : steady)
+                most = Math.max(most, q == null ? 0.0 : ElsMath.toRotationVector(q)[1] / DEG);
+            System.out.println(ElsStabilizeMode.name(id) + ": a pan of 36 degrees ends " + (most - 36.0) + " too far");
+            assertTrue(most < 37.7);
+        }
+    }
+
     @Test
     public void testWalkModeRemovesFootsteps() {
         ElsWarp warp = new ElsWarp(2560, 1440, FOCAL_NORM, 1.2);

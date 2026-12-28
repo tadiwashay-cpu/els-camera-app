@@ -64,6 +64,11 @@ public class ElsWarp {
         return cropZoom;
     }
 
+    /** Focal length of the recorded view, divided by its width. */
+    double focalOfView() {
+        return focal / cropWidth;
+    }
+
     /** Focal length in input pixels. */
     public double getFocal() {
         return focal;
@@ -257,6 +262,51 @@ public class ElsWarp {
                 hi = mid;
         }
         return lo;
+    }
+
+    /**
+     * Brings a correction (rotation vector: pitch, yaw, roll) to the nearest one that keeps the
+     * view inside the frame. Quick and slightly careful, for planning: fits() has the last word.
+     * @param c     The correction; changed in place.
+     * @param rate  The camera's rotation per frame (rolling shutter), or null.
+     * @param share The share of the margin that may be used.
+     * @return whether it had to change.
+     */
+    boolean limit(double[] c, double[] rate, double share) {
+        double halfW = 0.5 * cropWidth, halfH = 0.5 * cropHeight;
+        double mx = share * (cx - halfW - EDGE_MARGIN), my = share * (cy - halfH - EDGE_MARGIN);
+        if( rate != null && readoutFraction > 0.0 ) {
+            // the first and last rows are turned a little further
+            double a = 0.5 * readoutFraction / cropZoom;
+            mx -= a * (focal * Math.abs(rate[1]) + halfH * Math.abs(rate[2]));
+            my -= a * (focal * Math.abs(rate[0]) + halfW * Math.abs(rate[2]));
+        }
+        mx = Math.max(0.0, mx);
+        my = Math.max(0.0, my);
+        // in pixels: turning moves the edges of the view further than its middle, and a corner
+        // sideways too when the turn is up or down
+        double tx = halfW / focal, ty = halfH / focal, unit = 0.5 * Math.hypot(halfW, halfH);
+        double[] p = {focal * Math.abs(c[1]), focal * Math.abs(c[0]), unit * Math.abs(c[2])};
+        double x0 = 1.0 + tx * tx, x1 = tx * ty, x2 = halfH / unit, y0 = x1, y1 = 1.0 + ty * ty, y2 = halfW / unit;
+        double overX = x0 * p[0] + x1 * p[1] + x2 * p[2] - mx, overY = y0 * p[0] + y1 * p[1] + y2 * p[2] - my;
+        if( overX <= 0.0 && overY <= 0.0 )
+            return false;
+        // the nearest point where both are within the margin: how hard each of them pushes back
+        double xx = x0 * x0 + x1 * x1 + x2 * x2, yy = y0 * y0 + y1 * y1 + y2 * y2, xy = x0 * y0 + x1 * y1 + x2 * y2;
+        double fx = 0.0, fy = 0.0;
+        for(int i = 0; i < 12; i++) {
+            fx = Math.max(0.0, (overX - xy * fy) / xx);
+            fy = Math.max(0.0, (overY - xy * fx) / yy);
+        }
+        p[0] = Math.max(0.0, p[0] - fx * x0 - fy * y0);
+        p[1] = Math.max(0.0, p[1] - fx * x1 - fy * y1);
+        p[2] = Math.max(0.0, p[2] - fx * x2 - fy * y2);
+        double useX = x0 * p[0] + x1 * p[1] + x2 * p[2], useY = y0 * p[0] + y1 * p[1] + y2 * p[2];
+        double t = Math.min(1.0, Math.min(useX > mx ? mx / useX : 1.0, useY > my ? my / useY : 1.0));
+        c[1] = Math.copySign(t * p[0] / focal, c[1]);
+        c[0] = Math.copySign(t * p[1] / focal, c[0]);
+        c[2] = Math.copySign(t * p[2] / unit, c[2]);
+        return true;
     }
 
     /** The largest roll (rotation about the view axis, radians) that fits on its own. */
